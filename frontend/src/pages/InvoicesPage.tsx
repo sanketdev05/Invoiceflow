@@ -56,18 +56,20 @@ export default function InvoicesPage() {
       </div>
       <div className="card stack">
         <h3 style={{ margin: 0 }}>Invoices</h3>
-        <table className="table"><thead><tr><th>#</th><th>Client</th><th>Amount</th><th>Status</th><th>Actions</th></tr></thead><tbody>
-          {invoices.map((inv) => (
-            <tr key={inv.id}>
-              <td>{inv.number}</td><td>{inv.client?.name}</td><td>${(inv.amountCents / 100).toFixed(2)}</td><td>{inv.status}</td>
-              <td className="row">
-                <button className="btn secondary" onClick={() => void action(inv.id, `/api/invoices/${inv.id}/send`)}>Send</button>
-                <button className="btn secondary" onClick={() => void action(inv.id, `/api/invoices/${inv.id}/pdf`)}>PDF</button>
-              </td>
-            </tr>
-          ))}
-          {invoices.length === 0 && <tr><td colSpan={5} className="muted">No invoices yet.</td></tr>}
-        </tbody></table>
+        <div className="table-wrap">
+          <table className="table"><thead><tr><th>#</th><th>Client</th><th>Amount</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+            {invoices.map((inv) => (
+              <tr key={inv.id}>
+                <td>{inv.number}</td><td>{inv.client?.name}</td><td>${(inv.amountCents / 100).toFixed(2)}</td><td>{inv.status}</td>
+                <td className="row">
+                  <button className="btn secondary" onClick={() => void action(inv.id, `/api/invoices/${inv.id}/send`)}>Send</button>
+                  <button className="btn secondary" onClick={() => void action(inv.id, `/api/invoices/${inv.id}/pdf`)}>PDF</button>
+                </td>
+              </tr>
+            ))}
+            {invoices.length === 0 && <tr><td colSpan={5} className="muted">No invoices yet.</td></tr>}
+          </tbody></table>
+        </div>
       </div>
     </div>
   );

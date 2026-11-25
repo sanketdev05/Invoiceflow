@@ -36,10 +36,12 @@ export default function ClientsPage() {
       </div>
       <div className="card stack">
         <h3 style={{ margin: 0 }}>Clients</h3>
-        <table className="table"><thead><tr><th>Name</th><th>Email</th><th>Company</th></tr></thead><tbody>
-          {clients.map((c) => <tr key={c.id}><td>{c.name}</td><td>{c.email}</td><td>{c.company || "-"}</td></tr>)}
-          {clients.length === 0 && <tr><td colSpan={3} className="muted">No clients yet.</td></tr>}
-        </tbody></table>
+        <div className="table-wrap">
+          <table className="table"><thead><tr><th>Name</th><th>Email</th><th>Company</th></tr></thead><tbody>
+            {clients.map((c) => <tr key={c.id}><td>{c.name}</td><td>{c.email}</td><td>{c.company || "-"}</td></tr>)}
+            {clients.length === 0 && <tr><td colSpan={3} className="muted">No clients yet.</td></tr>}
+          </tbody></table>
+        </div>
       </div>
     </div>
   );

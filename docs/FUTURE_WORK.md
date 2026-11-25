@@ -1,0 +1,108 @@
+﻿# Future Work, Restrictions, and Instructions
+
+This document captures known gaps, constraints, and recommended next steps for InvoiceFlow. It is written for both humans and AI agents.
+
+## Current status
+
+### What is solid for MVP
+
+- Auth flow with httpOnly cookie JWT
+- Workspace-scoped basic data model
+- Prisma schema and seeded plans
+- Mock Stripe-like checkout/webhook lifecycle
+- Idempotent webhook event recording
+- Grace-period enforcement path
+- Plan-based entitlement checks on server
+- Responsive frontend layout for mobile through large screens
+- Backend/frontend build and typecheck pass on upgraded dependencies
+
+### What is intentionally incomplete
+
+- Real Stripe integration (skeleton only)
+- Real email provider integration (stub/unconfigured placeholders)
+- PDF generation (stub)
+- Invoice sending (stub)
+- Billing-period-aware invoice metering
+- Production security hardening and observability
+- Automated tests
+
+## Restrictions and guardrails
+
+### Do not do without explicit approval
+
+- **Do not commit secrets** or real credentials into `.env`, source, docs, or tests.
+- **Do not switch billing to real Stripe in production** without implementing signature verification, event normalization, idempotency review, and secret management.
+- **Do not remove webhook idempotency**. `WebhookEvent.provider_externalId` uniqueness and processed checks are critical.
+- **Do not rely on frontend-only gating** for paid features. Server-side checks must remain authoritative.
+- **Do not downgrade dependencies** just to silence audit warnings unless the tradeoff is reviewed.
+- **Do not claim E2E verification** if live DB/Stripe/email integrations were not actually run.
+
+### Dependency/tooling constraints
+
+- **Prisma 7**: keep `backend/prisma.config.ts`; datasource URL is not in `schema.prisma`. Runtime PrismaClient uses PG adapter.
+- **Node version**: Prisma 7 requires Node 20.19+/22.12+/24+. Use a compatible Node in CI/dev.
+- **TypeScript 7 backend**: `NodeNext` requires `.js` extensions in relative imports from `.ts` source.
+- **Vite 8/React 19**: verify plugin compatibility when upgrading; keep `frontend/src/vite-env.d.ts`.
+- **Express 5**: `req.params` values may be typed as `string | string[]`; normalize where needed.
+
+## Known issues / technical debt
+
+| Area | Issue | Risk | Suggested direction |
+|---|---|---|---|
+| Invoice limit | Uses total invoice count, not billing period | Incorrect enforcement over time | Add billing-period metering table/window based on subscription period |
+| Stripe | `StripeBillingProvider` is skeleton | No real payments | Implement Stripe SDK, webhook verification, event normalization mapping |
+| Email | Real providers not configured | Users miss real emails | Implement SMTP/Resend/SendGrid provider with retries and observability |
+| PDF | Stub endpoint only | No actual invoice PDF | Add PDF renderer/service and secure file storage/download |
+| Invoice delivery | Send endpoint stub | No real delivery | Integrate email provider + delivery status tracking |
+| Auth/security | No CSRF token/rate limiting/account lockout | Abuse/security gaps | Add rate limiting, CSRF strategy as needed, audit logging, password reset flows |
+| Observability | Console logs only | Hard to debug production | Add structured logging, request IDs, error tracking, metrics |
+| Tests | No automated tests | Regressions likely | Add unit/integration/E2E tests for billing lifecycle and entitlements |
+| Webhook processing | Minimal processing error handling | Failed events may need replay strategy | Persist processing errors/retries/dead-letter workflow |
+| Multi-user | Schema/business supports single-user MVP | Product limitation | Add invitations, roles, workspace membership model |
+| Accessibility | Basic focus/reduced-motion added; no full audit | Usability gaps | Run accessibility audit, keyboard/screen-reader checks |
+
+## Recommended next steps (priority order)
+
+1. **Add automated tests for billing lifecycle**
+   - Register/login, checkout, webhook idempotency, payment failure, grace enforcement, cancellation, entitlement gating.
+2. **Implement real Stripe provider behind existing interface**
+   - Keep `NormalizedBillingEvent` contract stable.
+   - Verify Stripe signatures and map events carefully.
+3. **Make invoice limit period-aware**
+   - Track invoice usage by billing cycle; keep plan limits configurable.
+4. **Implement real email delivery**
+   - Start with one provider; add templating and delivery logs.
+5. **Add PDF/export features properly**
+   - Replace stubs with real generation and access control.
+6. **Production hardening**
+   - Rate limiting, structured logs, monitoring, secrets management, migration/backup strategy.
+
+## Instructions for future AI agents
+
+- Start by reading [AGENTS.md](../AGENTS.md) and docs in this folder.
+- Check `git status` before editing; do not assume a clean tree.
+- Do not modify unrelated user changes.
+- For dependency upgrades, update code for breaking changes and run builds/typechecks.
+- For billing changes, preserve idempotency and server-side entitlement enforcement.
+- For UI changes, verify mobile and large-screen layouts.
+- When adding docs, keep them factual and update them when behavior changes.
+- If a request is ambiguous or risky (real payments, data deletion, auth/security model changes), ask for user confirmation.
+
+## Instructions for maintainers
+
+- Keep `.env.example` updated when adding env vars.
+- Keep Prisma migrations and seed in sync with schema changes.
+- Document any behavior changes in README/docs.
+- Prefer small logical commits; include co-author trailer when using Copilot assistance if desired.
+- Validate with at least: backend typecheck/build, frontend build, and relevant runtime tests.
+
+## Documentation maintenance
+
+Update these docs when any of the following change:
+- setup commands or prerequisites
+- environment variables
+- data model or migrations
+- API routes/contracts
+- billing lifecycle behavior
+- dependency major versions or tooling constraints
+- security model or production assumptions
