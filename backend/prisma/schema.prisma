@@ -1,0 +1,168 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum SubscriptionStatus {
+  INCOMPLETE
+  ACTIVE
+  PAST_DUE
+  CANCELED
+  TRIALING
+}
+
+enum BillingProvider {
+  MOCK
+  STRIPE
+}
+
+enum NotificationType {
+  PAYMENT_FAILED
+  SUBSCRIPTION_ACTIVE
+  SUBSCRIPTION_PAST_DUE
+  SUBSCRIPTION_CANCELED
+  GRACE_PERIOD_STARTED
+  GENERAL
+}
+
+enum InvoiceStatus {
+  DRAFT
+  SENT
+  PAID
+  OVERDUE
+  VOID
+}
+
+model User {
+  id           String         @id @default(cuid())
+  email        String         @unique
+  name         String
+  passwordHash String
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+  workspace    Workspace?
+  notifications Notification[]
+}
+
+model Workspace {
+  id                 String           @id @default(cuid())
+  name               String
+  ownerId            String           @unique
+  owner              User             @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  billingCustomer    BillingCustomer?
+  subscription       Subscription?
+  clients            Client[]
+  invoices           Invoice[]
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+}
+
+model Plan {
+  id              String         @id @default(cuid())
+  key             String         @unique
+  name            String
+  description     String?
+  priceCents      Int
+  currency        String         @default("usd")
+  interval        String         @default("month")
+  invoiceLimit    Int?
+  features        Json
+  isActive        Boolean        @default(true)
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  subscriptions   Subscription[]
+}
+
+model BillingCustomer {
+  id                 String          @id @default(cuid())
+  workspaceId        String          @unique
+  workspace          Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  provider           BillingProvider
+  providerCustomerId String
+  createdAt          DateTime        @default(now())
+  updatedAt          DateTime        @updatedAt
+
+  @@unique([provider, providerCustomerId])
+}
+
+model Subscription {
+  id                     String             @id @default(cuid())
+  workspaceId            String             @unique
+  workspace              Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  planId                 String
+  plan                   Plan               @relation(fields: [planId], references: [id])
+  status                 SubscriptionStatus @default(INCOMPLETE)
+  provider               BillingProvider    @default(MOCK)
+  providerSubscriptionId String?            @unique
+  providerCheckoutId     String?
+  currentPeriodStart     DateTime?
+  currentPeriodEnd       DateTime?
+  cancelAtPeriodEnd      Boolean            @default(false)
+  gracePeriodEndsAt      DateTime?
+  canceledAt             DateTime?
+  lastPaymentError       String?
+  createdAt              DateTime           @default(now())
+  updatedAt              DateTime           @updatedAt
+}
+
+model WebhookEvent {
+  id              String          @id @default(cuid())
+  provider        BillingProvider
+  externalId      String
+  type            String
+  payload         Json
+  processedAt     DateTime?
+  processingError String?
+  receivedAt      DateTime        @default(now())
+
+  @@unique([provider, externalId])
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      NotificationType
+  title     String
+  message   String
+  metadata  Json?
+  readAt    DateTime?
+  createdAt DateTime         @default(now())
+}
+
+model Client {
+  id          String    @id @default(cuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  name        String
+  email       String
+  company     String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  invoices    Invoice[]
+}
+
+model Invoice {
+  id          String        @id @default(cuid())
+  workspaceId String
+  workspace   Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  clientId    String
+  client      Client        @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  number      String
+  amountCents Int
+  currency    String        @default("usd")
+  status      InvoiceStatus @default(DRAFT)
+  dueDate     DateTime?
+  issuedAt    DateTime      @default(now())
+  paidAt      DateTime?
+  notes       String?
+  sentAt      DateTime?
+  pdfGeneratedAt DateTime?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@unique([workspaceId, number])
+}
