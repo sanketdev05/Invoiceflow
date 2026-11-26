@@ -37,43 +37,43 @@ enum InvoiceStatus {
 }
 
 model User {
-  id           String         @id @default(cuid())
-  email        String         @unique
-  name         String
-  passwordHash String
-  createdAt    DateTime       @default(now())
-  updatedAt    DateTime       @updatedAt
-  workspace    Workspace?
+  id            String         @id @default(cuid())
+  email         String         @unique
+  name          String
+  passwordHash  String
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  workspace     Workspace?
   notifications Notification[]
 }
 
 model Workspace {
-  id                 String           @id @default(cuid())
-  name               String
-  ownerId            String           @unique
-  owner              User             @relation(fields: [ownerId], references: [id], onDelete: Cascade)
-  billingCustomer    BillingCustomer?
-  subscription       Subscription?
-  clients            Client[]
-  invoices           Invoice[]
-  createdAt          DateTime         @default(now())
-  updatedAt          DateTime         @updatedAt
+  id              String           @id @default(cuid())
+  name            String
+  ownerId         String           @unique
+  owner           User             @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  billingCustomer BillingCustomer?
+  subscription    Subscription?
+  clients         Client[]
+  invoices        Invoice[]
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
 }
 
 model Plan {
-  id              String         @id @default(cuid())
-  key             String         @unique
-  name            String
-  description     String?
-  priceCents      Int
-  currency        String         @default("usd")
-  interval        String         @default("month")
-  invoiceLimit    Int?
-  features        Json
-  isActive        Boolean        @default(true)
-  createdAt       DateTime       @default(now())
-  updatedAt       DateTime       @updatedAt
-  subscriptions   Subscription[]
+  id            String         @id @default(cuid())
+  key           String         @unique
+  name          String
+  description   String?
+  priceCents    Int
+  currency      String         @default("usd")
+  interval      String         @default("month")
+  invoiceLimit  Int?
+  features      Json
+  isActive      Boolean        @default(true)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  subscriptions Subscription[]
 }
 
 model BillingCustomer {
@@ -146,23 +146,23 @@ model Client {
 }
 
 model Invoice {
-  id          String        @id @default(cuid())
-  workspaceId String
-  workspace   Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  clientId    String
-  client      Client        @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  number      String
-  amountCents Int
-  currency    String        @default("usd")
-  status      InvoiceStatus @default(DRAFT)
-  dueDate     DateTime?
-  issuedAt    DateTime      @default(now())
-  paidAt      DateTime?
-  notes       String?
-  sentAt      DateTime?
+  id             String        @id @default(cuid())
+  workspaceId    String
+  workspace      Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  clientId       String
+  client         Client        @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  number         String
+  amountCents    Int
+  currency       String        @default("usd")
+  status         InvoiceStatus @default(DRAFT)
+  dueDate        DateTime?
+  issuedAt       DateTime      @default(now())
+  paidAt         DateTime?
+  notes          String?
+  sentAt         DateTime?
   pdfGeneratedAt DateTime?
-  createdAt   DateTime      @default(now())
-  updatedAt   DateTime      @updatedAt
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
 
   @@unique([workspaceId, number])
 }
