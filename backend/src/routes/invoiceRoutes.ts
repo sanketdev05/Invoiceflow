@@ -6,9 +6,16 @@ import { asyncHandler } from "../utils/asyncHandler.js";
 import { requireAuth, AuthedRequest } from "../middleware/auth.js";
 import { getWorkspaceEntitlements } from "../services/entitlementService.js";
 import { env } from "../config/env.js";
-import { deliverInvoiceEmail, InvoiceEmailError, renderInvoicePdf } from "../services/invoiceDelivery.js";
+import {
+  deliverInvoiceEmail,
+  InvoiceEmailError,
+  prepareInvoiceEmail,
+  renderInvoicePdf
+} from "../services/invoiceDelivery.js";
 
 const router = Router();
+const deliveryLeaseMs = 60_000;
+const resendSafeRetryWindowMs = 23 * 60 * 60 * 1000;
 
 const dateOnlySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
   const date = new Date(`${value}T12:00:00.000Z`);
@@ -17,6 +24,44 @@ const dateOnlySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) =>
 
 function toStoredDate(value: string) {
   return new Date(`${value}T00:00:00.000Z`);
+}
+
+async function syncAcceptedInvoice(workspaceId: string, invoiceId: string, acceptedAt: Date) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const invoice = await prisma.invoice.findFirst({ where: { id: invoiceId, workspaceId } });
+    if (!invoice) throw new Error("Invoice disappeared while recording email delivery.");
+
+    const updated = await prisma.invoice.updateMany({
+      where: { id: invoiceId, workspaceId, status: invoice.status },
+      data: {
+        ...(invoice.status === "DRAFT" ? { status: "SENT" } : {}),
+        sentAt: acceptedAt,
+        pdfGeneratedAt: acceptedAt
+      }
+    });
+    if (updated.count) {
+      return await prisma.invoice.findFirst({ where: { id: invoiceId, workspaceId } });
+    }
+  }
+  throw new Error("Invoice changed repeatedly while recording email delivery.");
+}
+
+async function finalizeAcceptedDelivery(
+  workspaceId: string,
+  invoiceId: string,
+  deliveryId: string,
+  acceptedAt: Date
+) {
+  const updatedInvoice = await syncAcceptedInvoice(workspaceId, invoiceId, acceptedAt);
+  await prisma.invoiceEmailDeliveryAttempt.updateMany({
+    where: { id: deliveryId, status: "ACCEPTED", activeInvoiceId: invoiceId },
+    data: { activeInvoiceId: null, reconciledAt: new Date() }
+  });
+  const delivery = await prisma.invoiceEmailDeliveryAttempt.findUnique({ where: { id: deliveryId } });
+  if (!delivery?.reconciledAt) {
+    throw new Error("Accepted invoice email could not be reconciled.");
+  }
+  return updatedInvoice;
 }
 
 const invoiceSchema = z.object({
@@ -75,11 +120,66 @@ router.post("/", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
 
 router.post("/:id/send", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
   const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  const parsedKey = z.string().uuid().safeParse(req.get("Idempotency-Key"));
+  if (!parsedKey.success) {
+    return res.status(400).json({ message: "A UUID Idempotency-Key header is required for invoice email delivery." });
+  }
+
   const invoice = await prisma.invoice.findFirst({
     where: { id, workspaceId: req.auth!.workspaceId },
     include: { client: true, workspace: true }
   });
   if (!invoice) return res.status(404).json({ message: "Invoice not found" });
+
+  const attemptWhere = {
+    workspaceId_idempotencyKey: {
+      workspaceId: req.auth!.workspaceId,
+      idempotencyKey: parsedKey.data
+    }
+  };
+  let delivery = await prisma.invoiceEmailDeliveryAttempt.findUnique({ where: attemptWhere });
+  if (delivery && delivery.invoiceId !== invoice.id) {
+    return res.status(409).json({ message: "This Idempotency-Key was already used for a different invoice." });
+  }
+  if (delivery?.status === "ACCEPTED") {
+    if (!delivery.acceptedAt || !delivery.providerMessageId) {
+      return res.status(500).json({ message: "The accepted email attempt is missing reconciliation details." });
+    }
+    const updatedInvoice = await finalizeAcceptedDelivery(
+      invoice.workspaceId,
+      invoice.id,
+      delivery.id,
+      delivery.acceptedAt
+    );
+    return res.json({
+      invoice: updatedInvoice,
+      deliveryStatus: "ACCEPTED",
+      providerMessageId: delivery.providerMessageId,
+      message: `This invoice email was already accepted by Resend for ${invoice.client.email}.`
+    });
+  }
+  if (delivery?.status === "FAILED") {
+    return res.status(422).json({
+      deliveryStatus: "FAILED",
+      retryWithNewKey: true,
+      message: delivery.errorMessage || "Resend rejected this invoice email. Start a new send after resolving the error."
+    });
+  }
+
+  if (!delivery) {
+    const activeDelivery = await prisma.invoiceEmailDeliveryAttempt.findUnique({
+      where: { activeInvoiceId: invoice.id }
+    });
+    if (activeDelivery) {
+      return res.status(409).json({
+        deliveryStatus: activeDelivery.status,
+        retryWithSameKey: true,
+        retryKey: activeDelivery.idempotencyKey,
+        message: "A previous invoice email has an unresolved outcome. Retry that same send request instead of starting another."
+      });
+    }
+  }
+
   if (invoice.status === "PAID" || invoice.status === "VOID") {
     return res.status(409).json({ message: "Paid or void invoices cannot be sent." });
   }
@@ -87,33 +187,188 @@ router.post("/:id/send", requireAuth, asyncHandler(async (req: AuthedRequest, re
     return res.status(503).json({ message: "Email delivery is not configured. Set EMAIL_PROVIDER=resend and configure RESEND_API_KEY in the backend environment." });
   }
 
+  if (!delivery) {
+    try {
+      delivery = await prisma.invoiceEmailDeliveryAttempt.create({
+        data: {
+          workspaceId: invoice.workspaceId,
+          invoiceId: invoice.id,
+          activeInvoiceId: invoice.id,
+          idempotencyKey: parsedKey.data
+        }
+      });
+    } catch (error) {
+      delivery = await prisma.invoiceEmailDeliveryAttempt.findUnique({ where: attemptWhere });
+      if (!delivery) {
+        const activeDelivery = await prisma.invoiceEmailDeliveryAttempt.findUnique({
+          where: { activeInvoiceId: invoice.id }
+        });
+        if (activeDelivery) {
+          return res.status(409).json({
+            deliveryStatus: activeDelivery.status,
+            retryWithSameKey: true,
+            retryKey: activeDelivery.idempotencyKey,
+            message: "A previous invoice email has an unresolved outcome. Retry that same send request instead of starting another."
+          });
+        }
+        throw error;
+      }
+      if (delivery.invoiceId !== invoice.id) {
+        return res.status(409).json({ message: "This Idempotency-Key was already used for a different invoice." });
+      }
+    }
+  }
+
+  const now = new Date();
+  if (delivery.status === "PROCESSING" && delivery.leaseExpiresAt && delivery.leaseExpiresAt > now) {
+    return res.status(202).json({
+      deliveryStatus: "PROCESSING",
+      message: "This invoice email is still being processed. Retry this same send request shortly."
+    });
+  }
+  if (delivery.status === "PROCESSING") {
+    await prisma.invoiceEmailDeliveryAttempt.updateMany({
+      where: {
+        id: delivery.id,
+        status: "PROCESSING",
+        OR: [{ leaseExpiresAt: null }, { leaseExpiresAt: { lte: now } }]
+      },
+      data: {
+        status: "UNCERTAIN",
+        leaseExpiresAt: null,
+        errorMessage: "The prior request ended before its outcome was recorded."
+      }
+    });
+    delivery = await prisma.invoiceEmailDeliveryAttempt.findUnique({ where: { id: delivery.id } });
+    if (!delivery) throw new Error("Invoice email delivery attempt disappeared.");
+  }
+
+  if (delivery.status === "UNCERTAIN" && delivery.providerAttemptedAt) {
+    const retryDeadline = delivery.providerAttemptedAt.getTime() + resendSafeRetryWindowMs;
+    if (now.getTime() >= retryDeadline) {
+      return res.status(409).json({
+        deliveryStatus: "UNCERTAIN",
+        message: "Resend's safe idempotency retry window has passed. Check Resend activity before asking support to resolve this attempt."
+      });
+    }
+  }
+
   const pdf = await renderInvoicePdf(invoice);
+  const { payload, requestHash } = prepareInvoiceEmail({
+    from: env.emailFrom,
+    to: invoice.client.email,
+    invoiceNumber: invoice.number,
+    workspaceName: invoice.workspace.name,
+    pdf
+  });
+  if (delivery.requestHash && delivery.requestHash !== requestHash) {
+    return res.status(409).json({
+      deliveryStatus: "UNCERTAIN",
+      message: "Invoice details changed after this send started. Retry is blocked to avoid sending different content with the same idempotency key."
+    });
+  }
+
+  const claimed = await prisma.invoiceEmailDeliveryAttempt.updateMany({
+    where: {
+      id: delivery.id,
+      status: delivery.status,
+      requestHash: delivery.requestHash
+    },
+    data: {
+      status: "PROCESSING",
+      requestHash,
+      providerAttemptedAt: delivery.providerAttemptedAt ?? now,
+      leaseExpiresAt: new Date(now.getTime() + deliveryLeaseMs),
+      errorMessage: null
+    }
+  });
+  if (claimed.count !== 1) {
+    const latest = await prisma.invoiceEmailDeliveryAttempt.findUnique({ where: { id: delivery.id } });
+    if (latest?.status === "ACCEPTED" && latest.acceptedAt && latest.providerMessageId) {
+      const updatedInvoice = await finalizeAcceptedDelivery(
+        invoice.workspaceId,
+        invoice.id,
+        latest.id,
+        latest.acceptedAt
+      );
+      return res.json({
+        invoice: updatedInvoice,
+        deliveryStatus: "ACCEPTED",
+        providerMessageId: latest.providerMessageId,
+        message: `This invoice email was already accepted by Resend for ${invoice.client.email}.`
+      });
+    }
+    return res.status(202).json({
+      deliveryStatus: latest?.status ?? "PROCESSING",
+      message: "This invoice email is already being processed. Retry the same send request shortly."
+    });
+  }
+
+  let providerMessageId: string;
   try {
-    await deliverInvoiceEmail({
+    providerMessageId = await deliverInvoiceEmail({
       apiKey: env.resendApiKey,
-      from: env.emailFrom,
-      to: invoice.client.email,
-      invoiceNumber: invoice.number,
-      workspaceName: invoice.workspace.name,
-      pdf
+      idempotencyKey: delivery.id,
+      payload
     });
   } catch (error) {
     if (error instanceof InvoiceEmailError) {
-      return res.status(502).json({ message: error.message });
+      await prisma.invoiceEmailDeliveryAttempt.updateMany({
+        where: { id: delivery.id, status: "PROCESSING" },
+        data: {
+          status: error.retryable ? "UNCERTAIN" : "FAILED",
+          ...(error.retryable ? {} : { activeInvoiceId: null }),
+          leaseExpiresAt: null,
+          errorMessage: error.message
+        }
+      });
+      const latest = await prisma.invoiceEmailDeliveryAttempt.findUnique({ where: { id: delivery.id } });
+      if (latest?.status === "ACCEPTED" && latest.acceptedAt && latest.providerMessageId) {
+        const updatedInvoice = await finalizeAcceptedDelivery(
+          invoice.workspaceId,
+          invoice.id,
+          latest.id,
+          latest.acceptedAt
+        );
+        return res.json({
+          invoice: updatedInvoice,
+          deliveryStatus: "ACCEPTED",
+          providerMessageId: latest.providerMessageId,
+          message: `This invoice email was already accepted by Resend for ${invoice.client.email}.`
+        });
+      }
+      return res.status(error.retryable ? 502 : 422).json({
+        deliveryStatus: latest?.status ?? (error.retryable ? "UNCERTAIN" : "FAILED"),
+        retryWithNewKey: !error.retryable,
+        message: error.message
+      });
     }
     throw error;
   }
 
-  const updated = await prisma.invoice.update({
-    where: { id: invoice.id },
+  const acceptedAt = new Date();
+  await prisma.invoiceEmailDeliveryAttempt.update({
+    where: { id: delivery.id },
     data: {
-      status: invoice.status === "DRAFT" ? "SENT" : invoice.status,
-      sentAt: new Date(),
-      pdfGeneratedAt: new Date()
-    },
-    include: { client: true }
+      status: "ACCEPTED",
+      providerMessageId,
+      acceptedAt,
+      leaseExpiresAt: null,
+      errorMessage: null
+    }
   });
-  res.json({ invoice: updated, message: `Invoice emailed to ${invoice.client.email}.` });
+  const updatedInvoice = await finalizeAcceptedDelivery(
+    invoice.workspaceId,
+    invoice.id,
+    delivery.id,
+    acceptedAt
+  );
+  res.json({
+    invoice: updatedInvoice,
+    deliveryStatus: "ACCEPTED",
+    providerMessageId,
+    message: `Invoice emailed to ${invoice.client.email}.`
+  });
 }));
 
 router.patch("/:id", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {

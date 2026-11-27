@@ -116,7 +116,7 @@ The billing layer is behind `backend/src/billing/BillingProvider.ts`.
 
 ## Email provider notes
 
-Invoice email delivery uses Resend. Set `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, and a verified `EMAIL_FROM` in `backend/.env`; see [backend/.env.example](backend/.env.example). Sending requires an explicit confirmation in the UI and attaches the generated invoice PDF. Subscription payment-failure emails remain stubbed.
+Invoice email delivery uses Resend. Set `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, and a verified `EMAIL_FROM` in `backend/.env`; see [backend/.env.example](backend/.env.example). Sending requires an explicit confirmation in the UI and attaches the generated invoice PDF. Each send requires a UUID `Idempotency-Key`; attempts and Resend message IDs are persisted. Uncertain attempts reuse the same key and are blocked after Resend's safe retry window. Subscription payment-failure emails remain stubbed.
 
 ## Important MVP limitations
 

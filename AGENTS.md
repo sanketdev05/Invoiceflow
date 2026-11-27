@@ -95,6 +95,7 @@ npm run preview
 - For review tasks, follow [docs/code-review-guidelines.md](docs/code-review-guidelines.md); this document governs review findings only and does not replace these change/workflow instructions.
 - Preserve the mock billing lifecycle behavior unless the task explicitly changes it.
 - Keep webhook processing idempotent (`WebhookEvent.provider + externalId` unique).
+- Keep invoice email delivery idempotent: persist each attempt and provider message ID before reconciling invoice state, and reuse the attempt ID as Resend's idempotency key.
 - Keep plan/entitlement checks server-side; frontend gating is UX only.
 - When upgrading dependencies, check breaking changes (Prisma, Express, React Router, TypeScript module resolution, Vite).
 - Prefer small, verifiable changes; run targeted builds/typechecks.

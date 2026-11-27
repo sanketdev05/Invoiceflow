@@ -36,6 +36,14 @@ enum InvoiceStatus {
   VOID
 }
 
+enum InvoiceEmailDeliveryStatus {
+  PENDING
+  PROCESSING
+  ACCEPTED
+  FAILED
+  UNCERTAIN
+}
+
 model User {
   id            String         @id @default(cuid())
   email         String         @unique
@@ -165,8 +173,32 @@ model Invoice {
   notes          String?
   sentAt         DateTime?
   pdfGeneratedAt DateTime?
+  emailDeliveries InvoiceEmailDeliveryAttempt[]
   createdAt      DateTime      @default(now())
   updatedAt      DateTime      @updatedAt
 
   @@unique([workspaceId, number])
+  @@unique([workspaceId, id])
+}
+
+model InvoiceEmailDeliveryAttempt {
+  id                  String                      @id @default(cuid())
+  workspaceId         String
+  invoiceId           String
+  activeInvoiceId     String?                     @unique
+  idempotencyKey      String
+  status              InvoiceEmailDeliveryStatus  @default(PENDING)
+  requestHash         String?
+  providerMessageId   String?                     @unique
+  providerAttemptedAt DateTime?
+  acceptedAt          DateTime?
+  reconciledAt        DateTime?
+  leaseExpiresAt      DateTime?
+  errorMessage        String?
+  invoice             Invoice                     @relation(fields: [workspaceId, invoiceId], references: [workspaceId, id], onDelete: Cascade)
+  createdAt           DateTime                    @default(now())
+  updatedAt           DateTime                    @updatedAt
+
+  @@unique([workspaceId, idempotencyKey])
+  @@index([workspaceId, invoiceId, status])
 }

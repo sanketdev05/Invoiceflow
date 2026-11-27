@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { deliverInvoiceEmail, renderInvoicePdf } from "../src/services/invoiceDelivery.js";
+import {
+  deliverInvoiceEmail,
+  InvoiceEmailError,
+  prepareInvoiceEmail,
+  renderInvoicePdf
+} from "../src/services/invoiceDelivery.js";
 
 const invoice = {
   number: "INV-1234ABCD",
@@ -15,21 +20,42 @@ const invoice = {
 
 test("renders a PDF invoice document", async () => {
   const pdf = await renderInvoicePdf(invoice);
+  const retryPdf = await renderInvoicePdf(invoice);
+  const firstHash = prepareInvoiceEmail({
+    from: "InvoiceFlow <billing@example.test>",
+    to: "client@example.test",
+    invoiceNumber: invoice.number,
+    workspaceName: invoice.workspace.name,
+    pdf
+  }).requestHash;
+  const retryHash = prepareInvoiceEmail({
+    from: "InvoiceFlow <billing@example.test>",
+    to: "client@example.test",
+    invoiceNumber: invoice.number,
+    workspaceName: invoice.workspace.name,
+    pdf: retryPdf
+  }).requestHash;
   assert.equal(pdf.subarray(0, 5).toString(), "%PDF-");
   assert.match(pdf.toString("latin1"), /%%EOF/);
+  assert.deepEqual(retryPdf, pdf);
+  assert.equal(retryHash, firstHash);
 });
 
 test("sends a PDF attachment through the Resend API", async () => {
   const pdf = Buffer.from("%PDF-test");
-  let requestUrl = "";
-  let requestInit: RequestInit | undefined;
-  const messageId = await deliverInvoiceEmail({
-    apiKey: "test-key",
+  const { payload, requestHash } = prepareInvoiceEmail({
     from: "InvoiceFlow <billing@example.test>",
     to: "client@example.test",
     invoiceNumber: "INV-1234ABCD",
     workspaceName: "InvoiceFlow Studio",
     pdf
+  });
+  let requestUrl = "";
+  let requestInit: RequestInit | undefined;
+  const messageId = await deliverInvoiceEmail({
+    apiKey: "test-key",
+    idempotencyKey: "delivery-attempt-123",
+    payload
   }, async (input, init) => {
     requestUrl = String(input);
     requestInit = init;
@@ -39,6 +65,8 @@ test("sends a PDF attachment through the Resend API", async () => {
   assert.equal(requestUrl, "https://api.resend.com/emails");
   assert.equal(messageId, "email_123");
   assert.equal(new Headers(requestInit?.headers).get("authorization"), "Bearer test-key");
+  assert.equal(new Headers(requestInit?.headers).get("idempotency-key"), "delivery-attempt-123");
+  assert.equal(requestHash.length, 64);
   const body = JSON.parse(String(requestInit?.body)) as {
     to: string[];
     attachments: { filename: string; content: string }[];
@@ -49,15 +77,43 @@ test("sends a PDF attachment through the Resend API", async () => {
 });
 
 test("reports Resend delivery errors", async () => {
+  const { payload } = prepareInvoiceEmail({
+    from: "InvoiceFlow <billing@example.test>",
+    to: "client@example.test",
+    invoiceNumber: "INV-1234ABCD",
+    workspaceName: "InvoiceFlow Studio",
+    pdf: Buffer.from("%PDF-test")
+  });
   await assert.rejects(
     deliverInvoiceEmail({
       apiKey: "test-key",
-      from: "InvoiceFlow <billing@example.test>",
-      to: "client@example.test",
-      invoiceNumber: "INV-1234ABCD",
-      workspaceName: "InvoiceFlow Studio",
-      pdf: Buffer.from("%PDF-test")
+      idempotencyKey: "delivery-attempt-123",
+      payload
     }, async () => new Response(JSON.stringify({ message: "Sender is not verified" }), { status: 422 })),
     /Sender is not verified/
+  );
+});
+
+test("classifies Resend rejections separately from ambiguous responses", async () => {
+  const { payload } = prepareInvoiceEmail({
+    from: "InvoiceFlow <billing@example.test>",
+    to: "client@example.test",
+    invoiceNumber: "INV-1234ABCD",
+    workspaceName: "InvoiceFlow Studio",
+    pdf: Buffer.from("%PDF-test")
+  });
+  const input = {
+    apiKey: "test-key",
+    idempotencyKey: "delivery-attempt-123",
+    payload
+  };
+
+  await assert.rejects(
+    deliverInvoiceEmail(input, async () => new Response(JSON.stringify({ message: "Invalid sender" }), { status: 422 })),
+    (error: Error) => error instanceof InvoiceEmailError && !error.retryable
+  );
+  await assert.rejects(
+    deliverInvoiceEmail(input, async () => new Response("temporary outage", { status: 503 })),
+    (error: Error) => error instanceof InvoiceEmailError && error.retryable
   );
 });

@@ -24,7 +24,7 @@ class StubEmailProvider implements EmailProvider {
 
 // Placeholder adapters for future real providers.
 class UnconfiguredEmailProvider implements EmailProvider {
-  constructor(private readonly providerName: string) {}
+  constructor(private readonly providerName: string) { }
 
   async send(message: EmailMessage): Promise<void> {
     console.warn(`[EMAIL:${this.providerName.toUpperCase()}] Provider not configured. Falling back to stub log.`, {

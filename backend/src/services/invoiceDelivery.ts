@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import PDFDocument from "pdfkit";
 
 export type InvoiceDocumentData = {
@@ -9,6 +10,14 @@ export type InvoiceDocumentData = {
   notes: string | null;
   client: { name: string; email: string; company: string | null };
   workspace: { name: string };
+};
+
+export type InvoiceEmailPayload = {
+  from: string;
+  to: string[];
+  subject: string;
+  text: string;
+  attachments: { filename: string; content: string }[];
 };
 
 function formatAmount(amountCents: number, currency: string) {
@@ -30,7 +39,11 @@ function formatDate(value: Date | null) {
 
 export function renderInvoicePdf(invoice: InvoiceDocumentData): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const document = new PDFDocument({ size: "A4", margin: 48 });
+    const document = new PDFDocument({
+      size: "A4",
+      margin: 48,
+      info: { Creator: "InvoiceFlow", CreationDate: invoice.issuedAt, ModDate: invoice.issuedAt }
+    });
     const chunks: Buffer[] = [];
 
     document.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -79,18 +92,41 @@ export function renderInvoicePdf(invoice: InvoiceDocumentData): Promise<Buffer> 
   });
 }
 
-export class InvoiceEmailError extends Error {}
+export class InvoiceEmailError extends Error {
+  constructor(message: string, readonly retryable: boolean) {
+    super(message);
+    this.name = "InvoiceEmailError";
+  }
+}
 
 type ResendResponse = { id?: string; message?: string };
+
+export function prepareInvoiceEmail(input: {
+  from: string;
+  to: string;
+  invoiceNumber: string;
+  workspaceName: string;
+  pdf: Buffer;
+}) {
+  const payload: InvoiceEmailPayload = {
+    from: input.from,
+    to: [input.to],
+    subject: `Invoice ${input.invoiceNumber} from ${input.workspaceName}`,
+    text: `Please find invoice ${input.invoiceNumber} attached as a PDF.`,
+    attachments: [{
+      filename: `${input.invoiceNumber}.pdf`,
+      content: input.pdf.toString("base64")
+    }]
+  };
+  const requestHash = createHash("sha256").update(JSON.stringify(payload)).digest("hex");
+  return { payload, requestHash };
+}
 
 export async function deliverInvoiceEmail(
   input: {
     apiKey: string;
-    from: string;
-    to: string;
-    invoiceNumber: string;
-    workspaceName: string;
-    pdf: Buffer;
+    idempotencyKey: string;
+    payload: InvoiceEmailPayload;
   },
   fetcher: typeof fetch = fetch
 ): Promise<string> {
@@ -100,25 +136,24 @@ export async function deliverInvoiceEmail(
       method: "POST",
       headers: {
         Authorization: `Bearer ${input.apiKey}`,
-        "Content-Type": "application/json"
+        "Content-Type": "application/json",
+        "Idempotency-Key": input.idempotencyKey
       },
-      body: JSON.stringify({
-        from: input.from,
-        to: [input.to],
-        subject: `Invoice ${input.invoiceNumber} from ${input.workspaceName}`,
-        text: `Please find invoice ${input.invoiceNumber} attached as a PDF.`,
-        attachments: [{
-          filename: `${input.invoiceNumber}.pdf`,
-          content: input.pdf.toString("base64")
-        }]
-      })
+      signal: AbortSignal.timeout(20_000),
+      body: JSON.stringify(input.payload)
     });
   } catch (error) {
     console.error("[EMAIL] Could not reach Resend", error);
-    throw new InvoiceEmailError("Could not connect to the email service. Check your network and try again.");
+    throw new InvoiceEmailError("Could not confirm the email service response. Retry this same send request.", true);
   }
 
-  const responseText = await response.text();
+  let responseText: string;
+  try {
+    responseText = await response.text();
+  } catch (error) {
+    console.error("[EMAIL] Could not read the Resend response", error);
+    throw new InvoiceEmailError("Could not confirm the email service response. Retry this same send request.", true);
+  }
   let result: ResendResponse = {};
   if (responseText) {
     try {
@@ -128,10 +163,14 @@ export async function deliverInvoiceEmail(
     }
   }
   if (!response.ok) {
-    throw new InvoiceEmailError(result.message || "The email service rejected the invoice. Check the Resend sender configuration.");
+    const retryable = response.status === 409 || response.status === 429 || response.status >= 500;
+    throw new InvoiceEmailError(
+      result.message || "The email service rejected the invoice. Check the Resend sender configuration.",
+      retryable
+    );
   }
   if (!result.id) {
-    throw new InvoiceEmailError("The email service did not confirm delivery. Try again.");
+    throw new InvoiceEmailError("The email service response did not include a message ID. Retry this same send request.", true);
   }
   return result.id;
 }

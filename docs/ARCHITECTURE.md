@@ -68,6 +68,7 @@ PostgreSQL
 - **Notification**: user-facing in-app notification records.
 - **Client**: workspace client records; `(workspaceId, id)` is a composite unique key for workspace-scoped invoice references.
 - **Invoice**: workspace/client invoice records; a composite foreign key ensures the client and invoice share a workspace, and invoice numbers are unique per workspace.
+- **InvoiceEmailDeliveryAttempt**: durable send attempts with a workspace-scoped request key, a unique active-attempt lock per invoice, request hash, status, and Resend message ID. Accepted IDs are persisted before invoice status reconciliation; ambiguous requests reuse the provider key and are blocked after its safe retry window.
 
 ### Important enums
 
@@ -167,7 +168,7 @@ PostgreSQL
 - `GET /api/invoices`
 - `POST /api/invoices`
 - `PATCH /api/invoices/:id` (update due date for unpaid invoices)
-- `POST /api/invoices/:id/send` (Resend email with generated PDF attachment; requires configured sender and API key)
+- `POST /api/invoices/:id/send` (Resend email with generated PDF attachment; requires a UUID `Idempotency-Key` header and configured sender/API key)
 - `POST /api/invoices/:id/mark-paid` (records a manual payment status/date; does not collect money)
 - `POST /api/invoices/:id/pdf` (generates and downloads a PDF)
 

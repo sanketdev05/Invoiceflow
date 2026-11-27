@@ -81,8 +81,45 @@ export default function InvoicesPage() {
       setError("Add an email address to this client before sending the invoice.");
       return;
     }
-    if (!window.confirm(`Send ${invoice.number} to ${invoice.client.email} with the invoice PDF attached?`)) return;
-    await action(`/api/invoices/${invoice.id}/send`);
+    const storageKey = `invoiceflow:invoice-send:${invoice.id}`;
+    let previousKey: string | null;
+    try {
+      previousKey = localStorage.getItem(storageKey);
+    } catch {
+      setError("Browser storage is unavailable, so this send cannot be retried safely.");
+      return;
+    }
+    const prompt = previousKey
+      ? `Retry the pending send for ${invoice.number} to ${invoice.client.email}? The same request key will be reused.`
+      : `Send ${invoice.number} to ${invoice.client.email} with the invoice PDF attached?`;
+    if (!window.confirm(prompt)) return;
+
+    setError("");
+    setMessage("");
+    try {
+      const idempotencyKey = previousKey || crypto.randomUUID();
+      if (!previousKey) localStorage.setItem(storageKey, idempotencyKey);
+      const response = await fetch(`/api/invoices/${invoice.id}/send`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Idempotency-Key": idempotencyKey }
+      });
+      const result = await response.json() as { message?: string; deliveryStatus?: string; retryKey?: string };
+      if (result.retryKey) localStorage.setItem(storageKey, result.retryKey);
+      if (!response.ok) {
+        if (result.deliveryStatus === "FAILED") localStorage.removeItem(storageKey);
+        throw new Error(result.message || `Request failed: ${response.status}`);
+      }
+      if (result.deliveryStatus === "ACCEPTED") {
+        localStorage.removeItem(storageKey);
+        setMessage(result.message || "Invoice email accepted by Resend.");
+        await load();
+      } else {
+        setMessage(result.message || "Invoice email is still processing. Retry this same send request shortly.");
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Invoice email could not be confirmed");
+    }
   };
 
   const downloadPdf = async (invoice: Invoice) => {

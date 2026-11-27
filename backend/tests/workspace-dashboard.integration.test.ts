@@ -4,6 +4,7 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, test } from "node:test";
 import { createApp } from "../src/app.js";
+import { env } from "../src/config/env.js";
 import { prisma } from "../src/lib/prisma.js";
 import { hashPassword } from "../src/utils/auth.js";
 
@@ -349,6 +350,130 @@ test("workspace login, switching, creation, and dashboard data remain owner-scop
     body: JSON.stringify({ dueDate: "2030-04-15" })
   });
   assert.equal(paidDueDateUpdate.status, 409);
+
+  const emailInvoice = await prisma.invoice.create({
+    data: {
+      workspaceId: firstWorkspace.id,
+      clientId: firstClient.id,
+      number: `EMAIL-${suffix}`,
+      amountCents: 5000,
+      currency: "usd"
+    }
+  });
+  const originalFetch = globalThis.fetch;
+  const originalEmailProvider = env.emailProvider;
+  const originalResendApiKey = env.resendApiKey;
+  let providerCalls = 0;
+  const providerKeys: string[] = [];
+  env.emailProvider = "resend";
+  env.resendApiKey = "test-resend-key";
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url === "https://api.resend.com/emails") {
+      providerCalls += 1;
+      providerKeys.push(new Headers(init?.headers).get("Idempotency-Key") ?? "");
+      return new Response(JSON.stringify({ id: `resend-message-${providerCalls}` }), { status: 200 });
+    }
+    return originalFetch(input, init);
+  }) as typeof fetch;
+
+  try {
+    const emailIdempotencyKey = randomUUID();
+    const emailUrl = `${baseUrl}/api/invoices/${emailInvoice.id}/send`;
+    const firstEmailResponse = await fetch(emailUrl, {
+      method: "POST",
+      headers: { cookie, "Idempotency-Key": emailIdempotencyKey }
+    });
+    assert.equal(firstEmailResponse.status, 200);
+    const firstEmail = await firstEmailResponse.json() as { deliveryStatus: string; providerMessageId: string };
+    assert.equal(firstEmail.deliveryStatus, "ACCEPTED");
+    assert.equal(firstEmail.providerMessageId, "resend-message-1");
+    assert.equal(providerCalls, 1);
+
+    const savedDelivery = await prisma.invoiceEmailDeliveryAttempt.findUnique({
+      where: { workspaceId_idempotencyKey: { workspaceId: firstWorkspace.id, idempotencyKey: emailIdempotencyKey } }
+    });
+    assert.equal(savedDelivery?.status, "ACCEPTED");
+    assert.equal(savedDelivery?.providerMessageId, "resend-message-1");
+
+    await prisma.invoice.update({
+      where: { id: emailInvoice.id },
+      data: { status: "DRAFT", sentAt: null, pdfGeneratedAt: null }
+    });
+    const replayedEmailResponse = await fetch(emailUrl, {
+      method: "POST",
+      headers: { cookie, "Idempotency-Key": emailIdempotencyKey }
+    });
+    assert.equal(replayedEmailResponse.status, 200);
+    const replayedEmail = await replayedEmailResponse.json() as { invoice: { status: string }; providerMessageId: string };
+    assert.equal(replayedEmail.invoice.status, "SENT");
+    assert.equal(replayedEmail.providerMessageId, "resend-message-1");
+    assert.equal(providerCalls, 1);
+
+    const intentionalResendKey = randomUUID();
+    const intentionalResendResponse = await fetch(emailUrl, {
+      method: "POST",
+      headers: { cookie, "Idempotency-Key": intentionalResendKey }
+    });
+    assert.equal(intentionalResendResponse.status, 200);
+    assert.equal(providerCalls, 2);
+    assert.equal(providerKeys[0], savedDelivery?.id);
+    const intentionalResend = await prisma.invoiceEmailDeliveryAttempt.findUnique({
+      where: { workspaceId_idempotencyKey: { workspaceId: firstWorkspace.id, idempotencyKey: intentionalResendKey } }
+    });
+    assert.equal(providerKeys[1], intentionalResend?.id);
+
+    const uncertainKey = randomUUID();
+    await prisma.invoiceEmailDeliveryAttempt.create({
+      data: {
+        workspaceId: firstWorkspace.id,
+        invoiceId: emailInvoice.id,
+        activeInvoiceId: emailInvoice.id,
+        idempotencyKey: uncertainKey,
+        status: "UNCERTAIN",
+        providerAttemptedAt: new Date(),
+        errorMessage: "Simulated lost provider response"
+      }
+    });
+    const blockedNewAttemptResponse = await fetch(emailUrl, {
+      method: "POST",
+      headers: { cookie, "Idempotency-Key": randomUUID() }
+    });
+    assert.equal(blockedNewAttemptResponse.status, 409);
+    const blockedAttempt = await blockedNewAttemptResponse.json() as { retryKey: string };
+    assert.equal(blockedAttempt.retryKey, uncertainKey);
+    assert.equal(providerCalls, 2);
+
+    const recoveredAttemptResponse = await fetch(emailUrl, {
+      method: "POST",
+      headers: { cookie, "Idempotency-Key": uncertainKey }
+    });
+    assert.equal(recoveredAttemptResponse.status, 200);
+    assert.equal(providerCalls, 3);
+
+    const expiredKey = randomUUID();
+    await prisma.invoiceEmailDeliveryAttempt.create({
+      data: {
+        workspaceId: firstWorkspace.id,
+        invoiceId: emailInvoice.id,
+        activeInvoiceId: emailInvoice.id,
+        idempotencyKey: expiredKey,
+        status: "UNCERTAIN",
+        providerAttemptedAt: new Date(Date.now() - 24 * 60 * 60 * 1000),
+        errorMessage: "Simulated expired provider idempotency window"
+      }
+    });
+    const expiredRetryResponse = await fetch(emailUrl, {
+      method: "POST",
+      headers: { cookie, "Idempotency-Key": expiredKey }
+    });
+    assert.equal(expiredRetryResponse.status, 409);
+    assert.equal(providerCalls, 3);
+  } finally {
+    globalThis.fetch = originalFetch;
+    env.emailProvider = originalEmailProvider;
+    env.resendApiKey = originalResendApiKey;
+  }
 
   const secondWorkspaceInvoice = await prisma.invoice.findUnique({
     where: { workspaceId_number: { workspaceId: secondWorkspace.id, number: `SECOND-PAID-${suffix}` } }

@@ -48,7 +48,7 @@ It is intentionally an MVP: some capabilities are implemented as stubs or simpli
 ### Stubbed / simplified
 
 - **Subscription email notifications**: remain stubbed; invoice delivery uses Resend.
-- **Invoice delivery tracking**: provider acceptance is recorded as sent, but delivery logs, bounce handling, and automated retry workflows are not implemented.
+- **Invoice delivery tracking**: attempts and Resend message IDs are persisted with idempotent retries; ambiguous attempts beyond the provider retry window need manual reconciliation. Bounce handling and delivery webhooks are not implemented.
 - **Stripe real integration**: adapter skeleton only.
 - **Invoice limit enforcement**: MVP total-invoice count check, not billing-period metering.
 - **Real payment capture**: none; mock provider simulates events.

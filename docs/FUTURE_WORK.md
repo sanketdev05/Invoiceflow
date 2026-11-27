@@ -52,7 +52,7 @@ This document captures known gaps, constraints, and recommended next steps for I
 |---|---|---|---|
 | Invoice limit | Uses total invoice count, not billing period | Incorrect enforcement over time | Add billing-period metering table/window based on subscription period |
 | Stripe | `StripeBillingProvider` is skeleton | No real payments | Implement Stripe SDK, webhook verification, event normalization mapping |
-| Invoice delivery | Resend acceptance is recorded, but later delivery/bounce status is not tracked | Failed or bounced email may go unnoticed | Add delivery event tracking and a retry/reconciliation workflow |
+| Invoice delivery | Attempts and provider IDs are persisted; ambiguous outcomes past Resend's idempotency window need manual reconciliation, and delivery/bounce events are not tracked | Uncertain sends require operator follow-up; bounces may go unnoticed | Add provider delivery webhooks and a supported reconciliation workflow |
 | Invoice template | Uses current workspace/client/invoice fields only | Cannot show issuer address, logo, tax, or payment instructions | Add invoice/business profile fields before expanding the PDF template |
 | Auth/security | No CSRF token/rate limiting/account lockout | Abuse/security gaps | Add rate limiting, CSRF strategy as needed, audit logging, password reset flows |
 | Observability | Console logs only | Hard to debug production | Add structured logging, request IDs, error tracking, metrics |
