@@ -143,6 +143,8 @@ model Client {
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
   invoices    Invoice[]
+
+  @@unique([workspaceId, id])
 }
 
 model Invoice {
@@ -150,7 +152,7 @@ model Invoice {
   workspaceId    String
   workspace      Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   clientId       String
-  client         Client        @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  client         Client        @relation(fields: [workspaceId, clientId], references: [workspaceId, id], onDelete: Cascade)
   number         String
   amountCents    Int
   currency       String        @default("usd")

@@ -66,8 +66,8 @@ PostgreSQL
 - **Subscription**: workspace plan/status/provider IDs, period/grace/cancel/payment error fields.
 - **WebhookEvent**: provider + externalId unique; payload, processedAt, processingError; supports idempotency.
 - **Notification**: user-facing in-app notification records.
-- **Client**: workspace client records.
-- **Invoice**: workspace/client invoice records; unique number per workspace.
+- **Client**: workspace client records; `(workspaceId, id)` is a composite unique key for workspace-scoped invoice references.
+- **Invoice**: workspace/client invoice records; a composite foreign key ensures the client and invoice share a workspace, and invoice numbers are unique per workspace.
 
 ### Important enums
 

@@ -56,7 +56,7 @@ This document captures known gaps, constraints, and recommended next steps for I
 | Invoice delivery | Send endpoint stub | No real delivery | Integrate email provider + delivery status tracking |
 | Auth/security | No CSRF token/rate limiting/account lockout | Abuse/security gaps | Add rate limiting, CSRF strategy as needed, audit logging, password reset flows |
 | Observability | Console logs only | Hard to debug production | Add structured logging, request IDs, error tracking, metrics |
-| Tests | No automated tests | Regressions likely | Add unit/integration/E2E tests for billing lifecycle and entitlements |
+| Tests | Only a focused PostgreSQL integration test currently exists | Most application flows remain untested | Add unit/integration/E2E tests for billing lifecycle and entitlements |
 | Webhook processing | Minimal processing error handling | Failed events may need replay strategy | Persist processing errors/retries/dead-letter workflow |
 | Multi-user | Schema/business supports single-user MVP | Product limitation | Add invitations, roles, workspace membership model |
 | Accessibility | Basic focus/reduced-motion added; no full audit | Usability gaps | Run accessibility audit, keyboard/screen-reader checks |

@@ -19,6 +19,7 @@ This file is the quick-start guide for AI agents and developers working in this 
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Code structure, data model, API, flows |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | User decisions, AI decisions, engineering tradeoffs |
 | [docs/FUTURE_WORK.md](docs/FUTURE_WORK.md) | Known gaps, restrictions, and safe next steps |
+| [docs/code-review-guidelines.md](docs/code-review-guidelines.md) | Review-specific scope, priorities, and finding format |
 
 ## Repository layout
 
@@ -49,6 +50,17 @@ npx prisma validate
 npx prisma generate
 ```
 
+For the invoice workspace-integrity integration test, use a dedicated local PostgreSQL database named `invoiceflow_constraint_test`. Set both URLs to that database before applying migrations and running the test:
+
+```powershell
+$env:TEST_DATABASE_URL = "postgresql://<user>:<password>@localhost:5432/invoiceflow_constraint_test?schema=public"
+$env:DATABASE_URL = $env:TEST_DATABASE_URL
+npx prisma migrate deploy
+npm run test:integration
+```
+
+Run these commands from `backend/`. The test refuses non-local hosts or any database with a different name. Never point either URL at a development or production database.
+
 ### Frontend (`frontend/`)
 
 ```powershell
@@ -68,6 +80,8 @@ npm run preview
 - **Backend TypeScript** uses `NodeNext` module resolution; relative imports in backend `.ts` source use `.js` extensions.
 - **Mock billing is the default**. Real Stripe is a skeleton adapter, not a complete integration.
 - **This is an MVP**. PDF generation, invoice email delivery, exports/reporting, and billing-period metering are intentionally stubbed/minimal.
+- **Existing database migrations**: a populated schema without matching Prisma migration history is not automatically adopted; `prisma migrate deploy` reports P3005 and requires a deliberate baseline. Do not reset or baseline a valuable database without verifying its schema, migration history, and backup.
+- **Invoice workspace constraint**: the migration rolls back its DDL if existing invoices mismatch their clients' workspaces. Correct any offending data and explicitly resolve a recorded failed migration before retrying; do not modify an existing database without approval.
 
 ## Git/workflow notes
 
@@ -78,6 +92,7 @@ npm run preview
 ## Safe change guidelines for agents
 
 - Read relevant docs before making assumptions.
+- For review tasks, follow [docs/code-review-guidelines.md](docs/code-review-guidelines.md); this document governs review findings only and does not replace these change/workflow instructions.
 - Preserve the mock billing lifecycle behavior unless the task explicitly changes it.
 - Keep webhook processing idempotent (`WebhookEvent.provider + externalId` unique).
 - Keep plan/entitlement checks server-side; frontend gating is UX only.
