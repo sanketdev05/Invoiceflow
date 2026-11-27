@@ -1,0 +1,109 @@
+import { Router } from "express";
+import { prisma } from "../lib/prisma.js";
+import { asyncHandler } from "../utils/asyncHandler.js";
+import { requireAuth, AuthedRequest } from "../middleware/auth.js";
+import { getWorkspaceEntitlements } from "../services/entitlementService.js";
+
+const router = Router();
+
+router.get("/", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
+  const workspaceId = req.auth!.workspaceId;
+  const now = new Date();
+  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  const nextMonthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+  const chartStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 11, 1));
+  const currencyRows = await prisma.invoice.findMany({
+    where: { workspaceId },
+    distinct: ["currency"],
+    select: { currency: true },
+    orderBy: { currency: "asc" }
+  });
+  const currencies = currencyRows.map(({ currency }) => currency.toLowerCase());
+  const requestedCurrency = typeof req.query.currency === "string"
+    ? req.query.currency.trim().toLowerCase()
+    : undefined;
+  if (requestedCurrency && !currencies.includes(requestedCurrency)) {
+    return res.status(400).json({ message: "Currency is not available in this workspace" });
+  }
+  const currency = requestedCurrency ?? (currencies.includes("usd") ? "usd" : currencies[0] ?? "usd");
+
+  const [revenue, outstanding, invoicesIssued, overdueCount, revenueRows, recentInvoices, clientCount, totalInvoiceCount, entitlements, subscription] = await Promise.all([
+    prisma.invoice.aggregate({
+      where: {
+        workspaceId,
+        currency: { equals: currency, mode: "insensitive" },
+        status: "PAID",
+        paidAt: { gte: monthStart, lt: nextMonthStart }
+      },
+      _sum: { amountCents: true }
+    }),
+    prisma.invoice.aggregate({
+      where: {
+        workspaceId,
+        currency: { equals: currency, mode: "insensitive" },
+        status: { in: ["SENT", "OVERDUE"] }
+      },
+      _sum: { amountCents: true }
+    }),
+    prisma.invoice.count({
+      where: { workspaceId, issuedAt: { gte: monthStart, lt: nextMonthStart } }
+    }),
+    prisma.invoice.count({ where: { workspaceId, status: "OVERDUE" } }),
+    prisma.$queryRaw<Array<{ month: string; revenueCents: number }>>`
+      SELECT
+        to_char(date_trunc('month', "paidAt"), 'YYYY-MM') AS month,
+        SUM("amountCents")::double precision AS "revenueCents"
+      FROM "Invoice"
+      WHERE "workspaceId" = ${workspaceId}
+        AND lower("currency") = ${currency}
+        AND "status" = 'PAID'
+        AND "paidAt" >= ${chartStart}
+        AND "paidAt" < ${nextMonthStart}
+      GROUP BY date_trunc('month', "paidAt")
+      ORDER BY date_trunc('month', "paidAt")
+    `,
+    prisma.invoice.findMany({
+      where: { workspaceId },
+      include: { client: true },
+      orderBy: { createdAt: "desc" },
+      take: 5
+    }),
+    prisma.client.count({ where: { workspaceId } }),
+    prisma.invoice.count({ where: { workspaceId } }),
+    getWorkspaceEntitlements(workspaceId),
+    prisma.subscription.findUnique({ where: { workspaceId }, select: { gracePeriodEndsAt: true } })
+  ]);
+
+  const monthlyRevenue = Array.from({ length: 12 }, (_, index) => {
+    const monthDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 11 + index, 1));
+    const month = monthDate.toISOString().slice(0, 7);
+    return {
+      month,
+      revenueCents: revenueRows.find((row) => row.month === month)?.revenueCents ?? 0
+    };
+  });
+
+  res.json({
+    currencies,
+    clientCount,
+    plan: {
+      planKey: entitlements.planKey,
+      status: entitlements.status,
+      invoiceLimit: entitlements.invoiceLimit,
+      totalInvoiceCount,
+      gracePeriodEndsAt: subscription?.gracePeriodEndsAt ?? null
+    },
+    summary: {
+      month: monthStart.toISOString().slice(0, 7),
+      currency,
+      revenueReceivedCents: revenue._sum.amountCents ?? 0,
+      outstandingCents: outstanding._sum.amountCents ?? 0,
+      invoicesIssued,
+      overdueCount
+    },
+    monthlyRevenue,
+    recentInvoices
+  });
+}));
+
+export default router;

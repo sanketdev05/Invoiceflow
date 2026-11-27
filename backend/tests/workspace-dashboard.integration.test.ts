@@ -1,0 +1,379 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { after, test } from "node:test";
+import { createApp } from "../src/app.js";
+import { prisma } from "../src/lib/prisma.js";
+import { hashPassword } from "../src/utils/auth.js";
+
+const testDatabaseUrl = process.env.TEST_DATABASE_URL;
+const applicationDatabaseUrl = process.env.DATABASE_URL;
+
+function assertLocalTestDatabase(value: string | undefined, variable: string) {
+  if (!value) throw new Error(`${variable} must point to the dedicated invoiceflow_constraint_test database.`);
+  const parsed = new URL(value);
+  const databaseName = decodeURIComponent(parsed.pathname.slice(1));
+  const hostname = parsed.hostname.replace(/^\[|\]$/g, "");
+  if (databaseName !== "invoiceflow_constraint_test") {
+    throw new Error(`${variable} must use the dedicated invoiceflow_constraint_test database.`);
+  }
+  if (!["localhost", "127.0.0.1", "::1"].includes(hostname)) {
+    throw new Error(`${variable} must use a local PostgreSQL server.`);
+  }
+  return parsed;
+}
+
+const testDatabase = assertLocalTestDatabase(testDatabaseUrl, "TEST_DATABASE_URL");
+const applicationDatabase = assertLocalTestDatabase(applicationDatabaseUrl, "DATABASE_URL");
+if (testDatabase.host !== applicationDatabase.host || testDatabase.pathname !== applicationDatabase.pathname) {
+  throw new Error("DATABASE_URL and TEST_DATABASE_URL must point to the same dedicated local test database.");
+}
+
+let server: Server | undefined;
+let baseUrl = "";
+const createdUserIds: string[] = [];
+
+after(async () => {
+  if (server) {
+    await new Promise<void>((resolve, reject) => {
+      server!.close((error) => error ? reject(error) : resolve());
+    });
+  }
+  if (createdUserIds.length) {
+    await prisma.user.deleteMany({ where: { id: { in: createdUserIds } } });
+  }
+  await prisma.$disconnect();
+});
+
+test("workspace login, switching, creation, and dashboard data remain owner-scoped", async () => {
+  const suffix = randomUUID();
+  const email = `owner-${suffix}@example.test`;
+  const outsiderEmail = `outsider-${suffix}@example.test`;
+  const password = "integration-test-password";
+  const passwordHash = await hashPassword(password);
+
+  const plan = await prisma.plan.upsert({
+    where: { key: "FREE" },
+    update: {},
+    create: {
+      key: "FREE",
+      name: "Free",
+      description: "Test plan",
+      priceCents: 0,
+      currency: "usd",
+      interval: "month",
+      invoiceLimit: 5,
+      features: {
+        analytics: false,
+        customBranding: false,
+        multipleUsers: false,
+        teamManagement: false,
+        advancedAnalytics: false
+      }
+    }
+  });
+  const proPlan = await prisma.plan.upsert({
+    where: { key: "PRO" },
+    update: {},
+    create: {
+      key: "PRO",
+      name: "Pro",
+      description: "Test plan",
+      priceCents: 1500,
+      currency: "usd",
+      interval: "month",
+      invoiceLimit: null,
+      features: {
+        analytics: true,
+        customBranding: true,
+        multipleUsers: false,
+        teamManagement: false,
+        advancedAnalytics: false
+      }
+    }
+  });
+
+  const owner = await prisma.user.create({
+    data: { name: "Workspace Owner", email, passwordHash }
+  });
+  createdUserIds.push(owner.id);
+  const firstWorkspace = await prisma.workspace.create({
+    data: { name: "First workspace", ownerId: owner.id }
+  });
+  const secondWorkspace = await prisma.workspace.create({
+    data: { name: "Second workspace", ownerId: owner.id }
+  });
+  const outsider = await prisma.user.create({
+    data: { name: "Other Owner", email: outsiderEmail, passwordHash }
+  });
+  createdUserIds.push(outsider.id);
+  const outsiderWorkspace = await prisma.workspace.create({
+    data: { name: "Private workspace", ownerId: outsider.id }
+  });
+
+  for (const workspace of [secondWorkspace, outsiderWorkspace]) {
+    await prisma.subscription.create({
+      data: { workspaceId: workspace.id, planId: plan.id, status: "ACTIVE" }
+    });
+  }
+  await prisma.subscription.create({
+    data: { workspaceId: firstWorkspace.id, planId: proPlan.id, status: "ACTIVE" }
+  });
+
+  const firstClient = await prisma.client.create({
+    data: { workspaceId: firstWorkspace.id, name: "First client", email: `client-${suffix}@example.test` }
+  });
+  const secondClient = await prisma.client.create({
+    data: { workspaceId: secondWorkspace.id, name: "Second client", email: `client-second-${suffix}@example.test` }
+  });
+  const now = new Date();
+  const lastMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 10));
+
+  await prisma.invoice.createMany({
+    data: [
+      {
+        workspaceId: firstWorkspace.id,
+        clientId: firstClient.id,
+        number: `DRAFT-${suffix}`,
+        amountCents: 700,
+        currency: "usd",
+        status: "DRAFT"
+      },
+      {
+        workspaceId: firstWorkspace.id,
+        clientId: firstClient.id,
+        number: `PAID-${suffix}`,
+        amountCents: 15000,
+        currency: "usd",
+        status: "PAID",
+        paidAt: now
+      },
+      {
+        workspaceId: firstWorkspace.id,
+        clientId: firstClient.id,
+        number: `SENT-${suffix}`,
+        amountCents: 4000,
+        currency: "usd",
+        status: "SENT"
+      },
+      {
+        workspaceId: firstWorkspace.id,
+        clientId: firstClient.id,
+        number: `OVERDUE-${suffix}`,
+        amountCents: 2000,
+        currency: "eur",
+        status: "OVERDUE"
+      },
+      {
+        workspaceId: firstWorkspace.id,
+        clientId: firstClient.id,
+        number: `LAST-MONTH-${suffix}`,
+        amountCents: 5000,
+        currency: "eur",
+        status: "PAID",
+        paidAt: lastMonth
+      },
+      {
+        workspaceId: secondWorkspace.id,
+        clientId: secondClient.id,
+        number: `SECOND-PAID-${suffix}`,
+        amountCents: 99000,
+        currency: "usd",
+        status: "PAID",
+        paidAt: now
+      }
+    ]
+  });
+
+  const app = createApp();
+  server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((resolve, reject) => {
+    server!.once("listening", resolve);
+    server!.once("error", reject);
+  });
+  const address = server.address() as AddressInfo;
+  baseUrl = `http://127.0.0.1:${address.port}`;
+
+  const registration = await fetch(`${baseUrl}/api/auth/register`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      name: "New Account",
+      email: `new-account-${suffix}@example.test`,
+      password,
+      workspaceName: "First registered workspace"
+    })
+  });
+  assert.equal(registration.status, 201);
+  const registered = await registration.json() as {
+    user: { id: string };
+    workspace: { id: string; name: string };
+    workspaces: { id: string }[];
+  };
+  createdUserIds.push(registered.user.id);
+  assert.equal(registered.workspace.name, "First registered workspace");
+  assert.equal(registered.workspaces.length, 1);
+  const registeredSubscription = await prisma.subscription.findUnique({
+    where: { workspaceId: registered.workspace.id }
+  });
+  assert.ok(registeredSubscription);
+
+  const loginWithoutWorkspace = await fetch(`${baseUrl}/api/auth/login`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email, password })
+  });
+  const selection = await loginWithoutWorkspace.json() as { workspaceSelectionRequired: boolean; workspaces: { id: string }[] };
+  assert.equal(selection.workspaceSelectionRequired, true);
+  assert.deepEqual(new Set(selection.workspaces.map(({ id }) => id)), new Set([firstWorkspace.id, secondWorkspace.id]));
+  assert.match(loginWithoutWorkspace.headers.get("set-cookie") ?? "", /Expires=/i);
+
+  const login = await fetch(`${baseUrl}/api/auth/login`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email, password, workspaceId: firstWorkspace.id })
+  });
+  assert.equal(login.status, 200);
+  const cookie = login.headers.get("set-cookie")?.split(";")[0];
+  assert.ok(cookie);
+
+  const firstDashboardResponse = await fetch(`${baseUrl}/api/dashboard`, { headers: { cookie } });
+  assert.equal(firstDashboardResponse.status, 200);
+  const firstDashboard = await firstDashboardResponse.json() as {
+    currencies: string[];
+    clientCount: number;
+    summary: { currency: string; revenueReceivedCents: number; outstandingCents: number; invoicesIssued: number; overdueCount: number };
+    monthlyRevenue: { month: string; revenueCents: number }[];
+  };
+  assert.deepEqual(firstDashboard.currencies, ["eur", "usd"]);
+  assert.equal(firstDashboard.clientCount, 1);
+  assert.equal(firstDashboard.summary.currency, "usd");
+  assert.equal(firstDashboard.summary.revenueReceivedCents, 15000);
+  assert.equal(firstDashboard.summary.outstandingCents, 4000);
+  assert.equal(firstDashboard.summary.overdueCount, 1);
+  assert.equal(firstDashboard.summary.invoicesIssued, 5);
+  assert.equal(firstDashboard.monthlyRevenue.length, 12);
+  assert.equal(firstDashboard.monthlyRevenue.at(-1)?.revenueCents, 15000);
+  assert.equal(firstDashboard.monthlyRevenue[10]?.revenueCents, 0);
+
+  const analyticsUsdResponse = await fetch(`${baseUrl}/api/analytics/summary`, { headers: { cookie } });
+  assert.equal(analyticsUsdResponse.status, 200);
+  const analyticsUsd = await analyticsUsdResponse.json() as {
+    summary: { currency: string; totalRevenueCents: number; outstandingCents: number };
+  };
+  assert.equal(analyticsUsd.summary.currency, "usd");
+  assert.equal(analyticsUsd.summary.totalRevenueCents, 15000);
+  assert.equal(analyticsUsd.summary.outstandingCents, 4000);
+
+  const euroDashboardResponse = await fetch(`${baseUrl}/api/dashboard?currency=eur`, { headers: { cookie } });
+  const euroDashboard = await euroDashboardResponse.json() as {
+    summary: { currency: string; revenueReceivedCents: number; outstandingCents: number };
+    monthlyRevenue: { month: string; revenueCents: number }[];
+  };
+  assert.equal(euroDashboard.summary.currency, "eur");
+  assert.equal(euroDashboard.summary.outstandingCents, 2000);
+  assert.equal(euroDashboard.summary.revenueReceivedCents, 0);
+  assert.equal(euroDashboard.monthlyRevenue[10]?.revenueCents, 5000);
+
+  const analyticsEurResponse = await fetch(`${baseUrl}/api/analytics/summary?currency=eur`, { headers: { cookie } });
+  const analyticsEur = await analyticsEurResponse.json() as {
+    summary: { currency: string; totalRevenueCents: number; outstandingCents: number };
+  };
+  assert.equal(analyticsEur.summary.totalRevenueCents, 5000);
+  assert.equal(analyticsEur.summary.outstandingCents, 2000);
+
+  const sentInvoice = await prisma.invoice.findUnique({
+    where: { workspaceId_number: { workspaceId: firstWorkspace.id, number: `SENT-${suffix}` } }
+  });
+  assert.ok(sentInvoice);
+  const markPaidUrl = `${baseUrl}/api/invoices/${sentInvoice.id}/mark-paid`;
+  const markedPaidResponse = await fetch(markPaidUrl, { method: "POST", headers: { cookie } });
+  assert.equal(markedPaidResponse.status, 200);
+  const markedPaid = await markedPaidResponse.json() as { invoice: { status: string; paidAt: string | null } };
+  assert.equal(markedPaid.invoice.status, "PAID");
+  assert.ok(markedPaid.invoice.paidAt);
+
+  const markedPaidAgainResponse = await fetch(markPaidUrl, { method: "POST", headers: { cookie } });
+  const markedPaidAgain = await markedPaidAgainResponse.json() as { invoice: { paidAt: string | null } };
+  assert.equal(markedPaidAgain.invoice.paidAt, markedPaid.invoice.paidAt);
+
+  const updatedDashboardResponse = await fetch(`${baseUrl}/api/dashboard`, { headers: { cookie } });
+  const updatedDashboard = await updatedDashboardResponse.json() as {
+    summary: { revenueReceivedCents: number; outstandingCents: number };
+    monthlyRevenue: { month: string; revenueCents: number }[];
+  };
+  assert.equal(updatedDashboard.summary.revenueReceivedCents, 19000);
+  assert.equal(updatedDashboard.summary.outstandingCents, 0);
+  assert.equal(updatedDashboard.monthlyRevenue.at(-1)?.revenueCents, 19000);
+
+  const draftInvoice = await prisma.invoice.findUnique({
+    where: { workspaceId_number: { workspaceId: firstWorkspace.id, number: `DRAFT-${suffix}` } }
+  });
+  assert.ok(draftInvoice);
+  const draftMarkPaidResponse = await fetch(`${baseUrl}/api/invoices/${draftInvoice.id}/mark-paid`, {
+    method: "POST",
+    headers: { cookie }
+  });
+  assert.equal(draftMarkPaidResponse.status, 409);
+
+  const secondWorkspaceInvoice = await prisma.invoice.findUnique({
+    where: { workspaceId_number: { workspaceId: secondWorkspace.id, number: `SECOND-PAID-${suffix}` } }
+  });
+  assert.ok(secondWorkspaceInvoice);
+  const crossWorkspacePaymentResponse = await fetch(`${baseUrl}/api/invoices/${secondWorkspaceInvoice.id}/mark-paid`, {
+    method: "POST",
+    headers: { cookie }
+  });
+  assert.equal(crossWorkspacePaymentResponse.status, 404);
+
+  const invalidCurrency = await fetch(`${baseUrl}/api/dashboard?currency=gbp`, { headers: { cookie } });
+  assert.equal(invalidCurrency.status, 400);
+
+  const forbiddenSwitch = await fetch(`${baseUrl}/api/workspaces/${outsiderWorkspace.id}/select`, {
+    method: "POST",
+    headers: { cookie }
+  });
+  assert.equal(forbiddenSwitch.status, 404);
+
+  const switchResponse = await fetch(`${baseUrl}/api/workspaces/${secondWorkspace.id}/select`, {
+    method: "POST",
+    headers: { cookie }
+  });
+  assert.equal(switchResponse.status, 200);
+  const switchedCookie = switchResponse.headers.get("set-cookie")?.split(";")[0];
+  assert.ok(switchedCookie);
+  const secondDashboardResponse = await fetch(`${baseUrl}/api/dashboard`, { headers: { cookie: switchedCookie } });
+  const secondDashboard = await secondDashboardResponse.json() as {
+    summary: { revenueReceivedCents: number };
+  };
+  assert.equal(secondDashboard.summary.revenueReceivedCents, 99000);
+  const gatedAnalytics = await fetch(`${baseUrl}/api/analytics/summary`, { headers: { cookie: switchedCookie } });
+  assert.equal(gatedAnalytics.status, 403);
+
+  const createWorkspaceResponse = await fetch(`${baseUrl}/api/workspaces`, {
+    method: "POST",
+    headers: { cookie: switchedCookie, "content-type": "application/json" },
+    body: JSON.stringify({ name: "New workspace" })
+  });
+  assert.equal(createWorkspaceResponse.status, 201);
+  const createdWorkspace = await createWorkspaceResponse.json() as { workspace: { id: string }; workspaces: { id: string }[] };
+  assert.equal(createdWorkspace.workspaces.length, 3);
+  const newWorkspace = await prisma.workspace.findUnique({
+    where: { id: createdWorkspace.workspace.id },
+    include: { subscription: true }
+  });
+  assert.ok(newWorkspace?.subscription);
+  const createdCookie = createWorkspaceResponse.headers.get("set-cookie")?.split(";")[0];
+  assert.ok(createdCookie);
+  const emptyDashboardResponse = await fetch(`${baseUrl}/api/dashboard`, { headers: { cookie: createdCookie } });
+  const emptyDashboard = await emptyDashboardResponse.json() as {
+    currencies: string[];
+    clientCount: number;
+    recentInvoices: unknown[];
+  };
+  assert.deepEqual(emptyDashboard.currencies, []);
+  assert.equal(emptyDashboard.clientCount, 0);
+  assert.deepEqual(emptyDashboard.recentInvoices, []);
+
+});

@@ -14,17 +14,25 @@ router.get("/summary", requireAuth, asyncHandler(async (req: AuthedRequest, res)
   }
 
   const invoices = await prisma.invoice.findMany({ where: { workspaceId: req.auth!.workspaceId } });
-  const totalRevenueCents = invoices.filter((i) => i.status === "PAID").reduce((sum, i) => sum + i.amountCents, 0);
-  const outstandingCents = invoices.filter((i) => i.status === "SENT" || i.status === "OVERDUE").reduce((sum, i) => sum + i.amountCents, 0);
+  const currencies = Array.from(new Set(invoices.map((invoice) => invoice.currency.toLowerCase()))).sort();
+  const requestedCurrency = typeof req.query.currency === "string" ? req.query.currency.trim().toLowerCase() : undefined;
+  if (requestedCurrency && !currencies.includes(requestedCurrency)) {
+    return res.status(400).json({ message: "Currency is not available in this workspace" });
+  }
+  const currency = requestedCurrency ?? (currencies.includes("usd") ? "usd" : currencies[0] ?? "usd");
+  const currencyInvoices = invoices.filter((invoice) => invoice.currency.toLowerCase() === currency);
+  const totalRevenueCents = currencyInvoices.filter((i) => i.status === "PAID").reduce((sum, i) => sum + i.amountCents, 0);
+  const outstandingCents = currencyInvoices.filter((i) => i.status === "SENT" || i.status === "OVERDUE").reduce((sum, i) => sum + i.amountCents, 0);
   const paidCount = invoices.filter((i) => i.status === "PAID").length;
 
   res.json({
+    currencies,
     summary: {
       totalRevenueCents,
       outstandingCents,
       paidCount,
       invoiceCount: invoices.length,
-      currency: "usd"
+      currency
     },
     advanced: entitlements.features.advancedAnalytics ? {
       byStatus: invoices.reduce<Record<string, number>>((acc, i) => { acc[i.status] = (acc[i.status] ?? 0) + 1; return acc; }, {})

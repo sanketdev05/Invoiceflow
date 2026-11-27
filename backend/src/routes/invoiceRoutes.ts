@@ -70,6 +70,26 @@ router.post("/:id/send", requireAuth, asyncHandler(async (req: AuthedRequest, re
   res.json({ invoice: updated, stub: true, message: "Email sending is stubbed in this MVP. Add a real email provider to deliver invoices." });
 }));
 
+router.post("/:id/mark-paid", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
+  const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  const invoice = await prisma.invoice.findFirst({
+    where: { id, workspaceId: req.auth!.workspaceId }
+  });
+  if (!invoice) return res.status(404).json({ message: "Invoice not found" });
+  if (invoice.status === "PAID") {
+    return res.json({ invoice, message: "Invoice is already marked as paid." });
+  }
+  if (invoice.status !== "SENT" && invoice.status !== "OVERDUE") {
+    return res.status(409).json({ message: "Only sent or overdue invoices can be marked as paid." });
+  }
+
+  const updated = await prisma.invoice.update({
+    where: { id: invoice.id },
+    data: { status: "PAID", paidAt: new Date() }
+  });
+  res.json({ invoice: updated, message: "Payment recorded. No payment was collected." });
+}));
+
 router.post("/:id/pdf", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
   const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
   const invoice = await prisma.invoice.findFirst({ where: { id, workspaceId: req.auth!.workspaceId } });

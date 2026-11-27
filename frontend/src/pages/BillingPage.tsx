@@ -65,11 +65,15 @@ export default function BillingPage() {
         <div className="notice">
           <strong>Current plan:</strong> {entitlements?.planKey ?? "..."} {sub?.gracePeriodEndsAt ? `| Grace period ends: ${new Date(sub.gracePeriodEndsAt).toLocaleString()}` : ""}
         </div>
-        <div className="row">
-          <button className="btn secondary" disabled={!!busy} onClick={() => void mockAction("/api/billing/mock/fail-payment", "fail")}>Simulate payment failure</button>
-          <button className="btn secondary" disabled={!!busy} onClick={() => void mockAction("/api/billing/mock/cancel-subscription", "cancel")}>Simulate cancellation webhook</button>
-          <button className="btn secondary" disabled={!!busy} onClick={() => void mockAction("/api/billing/mock/enforce-grace-period", "grace")}>Enforce grace period now</button>
-        </div>
+        <details className="demo-details">
+          <summary>Developer demo controls</summary>
+          <p className="muted">These controls simulate billing webhooks for development and testing.</p>
+          <div className="row">
+            <button className="btn secondary" disabled={!!busy} onClick={() => void mockAction("/api/billing/mock/fail-payment", "fail")}>Simulate payment failure</button>
+            <button className="btn secondary" disabled={!!busy} onClick={() => void mockAction("/api/billing/mock/cancel-subscription", "cancel")}>Simulate cancellation webhook</button>
+            <button className="btn secondary" disabled={!!busy} onClick={() => void mockAction("/api/billing/mock/enforce-grace-period", "grace")}>Enforce grace period now</button>
+          </div>
+        </details>
       </div>
 
       <div className="grid grid-3">

@@ -12,7 +12,7 @@ Vite dev server (5173) proxy /api -> backend (4000)
   │
   ▼
 Express app
-  ├─ routes (auth, billing, webhooks, clients, invoices, analytics, notifications)
+  ├─ routes (auth, workspaces, dashboard, billing, webhooks, clients, invoices, analytics, notifications)
   ├─ middleware (auth, error, feature gating)
   ├─ services (subscription lifecycle, entitlements, notifications, email)
   ├─ billing providers (mock, stripe skeleton)
@@ -59,8 +59,8 @@ PostgreSQL
 
 ### Core entities
 
-- **User**: email, name, passwordHash, owns one workspace, has notifications.
-- **Workspace**: owned by user; has billing customer, subscription, clients, invoices.
+- **User**: email, name, passwordHash, owns one or more workspaces, has notifications.
+- **Workspace**: owned by one user; has billing customer, subscription, clients, and invoices.
 - **Plan**: key (`FREE/PRO/BUSINESS`), price, invoiceLimit, feature JSON.
 - **BillingCustomer**: maps workspace to provider customer ID.
 - **Subscription**: workspace plan/status/provider IDs, period/grace/cancel/payment error fields.
@@ -80,11 +80,18 @@ PostgreSQL
 
 ### 1. Authentication
 
-1. User registers or logs in via `/api/auth/register` or `/api/auth/login`.
+1. User registers via `/api/auth/register` or logs in via `/api/auth/login`.
 2. Backend validates input, hashes/verifies password with bcryptjs.
-3. Backend creates/finds workspace and ensures FREE subscription exists.
-4. JWT is signed and set as httpOnly cookie.
-5. Frontend `AuthContext` loads `/api/auth/me` on startup.
+3. Registration creates the user's first workspace and its FREE subscription. Login returns a workspace choice when the owner has multiple workspaces; the user must select one before a session is issued.
+4. The selected workspace is checked against the signed-in user's owned workspaces before a JWT is signed and set as an httpOnly cookie.
+5. Workspace switches and workspace creation issue a new session only after checking ownership; workspace-scoped endpoints use that verified workspace claim.
+6. Frontend `AuthContext` loads the active workspace and the owner's workspace list from `/api/auth/me`.
+
+### Dashboard summary
+
+- `GET /api/dashboard` returns operational metrics for every plan, plus the active workspace's five most recent invoices and plan usage.
+- Dashboard and gated Analytics financial totals, plus the twelve-month paid-revenue series, use the selected invoice currency; no currency conversion or cross-currency total is performed.
+- Monthly collected revenue is grouped by `paidAt`. Full Analytics and CSV export remain plan-gated.
 
 ### 2. Checkout (mock)
 
@@ -128,9 +135,17 @@ PostgreSQL
 
 ### Auth
 - `POST /api/auth/register`
-- `POST /api/auth/login`
+- `POST /api/auth/login` (returns a workspace choice if the owner has multiple)
 - `POST /api/auth/logout`
 - `GET /api/auth/me`
+
+### Workspaces
+- `GET /api/workspaces` (owned workspaces)
+- `POST /api/workspaces` (create and activate a workspace)
+- `POST /api/workspaces/:id/select` (verify ownership and activate)
+
+### Dashboard
+- `GET /api/dashboard` (all-plan operational metrics; optional `currency` query parameter)
 
 ### Billing
 - `GET /api/billing/plans`
@@ -152,6 +167,7 @@ PostgreSQL
 - `GET /api/invoices`
 - `POST /api/invoices`
 - `POST /api/invoices/:id/send` (stub)
+- `POST /api/invoices/:id/mark-paid` (records a manual payment status/date; does not collect money)
 - `POST /api/invoices/:id/pdf` (stub)
 
 ### Analytics
@@ -168,7 +184,7 @@ PostgreSQL
 ## Frontend UX structure
 
 - **AuthPage**: login/register.
-- **DashboardPage**: plan/status/entitlements summary, recent notifications.
+- **DashboardPage**: greeting and actions, first-run steps, business metrics, currency-scoped revenue chart, recent invoices, and compact plan usage.
 - **BillingPage**: plans, checkout, mock lifecycle actions, notifications.
 - **MockCheckoutPage**: simulates hosted checkout completion/cancel.
 - **ClientsPage**: basic client create/list.
@@ -178,9 +194,9 @@ PostgreSQL
 ## Responsiveness
 
 The UI is responsive from mobile to large monitors via [frontend/src/styles/app.css](../frontend/src/styles/app.css):
-- sidebar collapses to top navigation on smaller screens
+- desktop sidebar includes an owner-only workspace switcher and collapsible mobile navigation
 - grids collapse 3→2→1 / 2→1
-- tables use `.table-wrap` for horizontal scroll
+- invoice tables become compact invoice cards on phones; other tables use `.table-wrap` for horizontal scroll
 - topbar/actions/forms stack on small screens
 - large-screen max width/padding for readability
 - focus outlines and reduced-motion support

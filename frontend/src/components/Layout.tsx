@@ -1,19 +1,79 @@
-import { NavLink, Outlet } from "react-router-dom";
+import { FormEvent, useState } from "react";
+import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 
 export default function Layout() {
-  const { user, workspace, logout } = useAuth();
+  const { user, workspace, workspaces, logout, switchWorkspace, createWorkspace } = useAuth();
+  const navigate = useNavigate();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [workspaceName, setWorkspaceName] = useState("");
+  const [workspaceError, setWorkspaceError] = useState("");
+  const [savingWorkspace, setSavingWorkspace] = useState(false);
+
+  const onWorkspaceChange = async (workspaceId: string) => {
+    if (!workspaceId || workspaceId === workspace?.id) return;
+    setWorkspaceError("");
+    try {
+      await switchWorkspace(workspaceId);
+      setMenuOpen(false);
+      navigate("/");
+    } catch (err) {
+      setWorkspaceError(err instanceof Error ? err.message : "Could not switch workspace");
+    }
+  };
+
+  const onCreateWorkspace = async (event: FormEvent) => {
+    event.preventDefault();
+    setWorkspaceError("");
+    setSavingWorkspace(true);
+    try {
+      await createWorkspace(workspaceName);
+      setWorkspaceName("");
+      setCreateOpen(false);
+      setMenuOpen(false);
+      navigate("/");
+    } catch (err) {
+      setWorkspaceError(err instanceof Error ? err.message : "Could not create workspace");
+    } finally {
+      setSavingWorkspace(false);
+    }
+  };
+
   return (
     <div className="shell">
       <aside className="sidebar">
-        <h1>InvoiceFlow</h1>
-        <p>{workspace?.name}</p>
-        <nav className="nav">
-          <NavLink to="/" end>Dashboard</NavLink>
-          <NavLink to="/billing">Billing</NavLink>
-          <NavLink to="/clients">Clients</NavLink>
-          <NavLink to="/invoices">Invoices</NavLink>
-          <NavLink to="/analytics">Analytics</NavLink>
+        <div className="sidebar-heading">
+          <h1>InvoiceFlow</h1>
+          <button className="btn secondary menu-toggle" type="button" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>
+            {menuOpen ? "Close menu" : "Menu"}
+          </button>
+        </div>
+        <label className="workspace-select">
+          <span>Workspace</span>
+          <select value={workspace?.id ?? ""} onChange={(event) => void onWorkspaceChange(event.target.value)} aria-label="Active workspace">
+            {workspaces.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+        </label>
+        <button className="workspace-create-toggle" type="button" onClick={() => { setCreateOpen(!createOpen); setWorkspaceError(""); }}>
+          {createOpen ? "Cancel" : "+ Create workspace"}
+        </button>
+        {createOpen && (
+          <form className="workspace-create-form" onSubmit={(event) => void onCreateWorkspace(event)}>
+            <label className="field">
+              <span>New workspace name</span>
+              <input value={workspaceName} onChange={(event) => setWorkspaceName(event.target.value)} maxLength={100} required />
+            </label>
+            <button className="btn secondary" type="submit" disabled={savingWorkspace}>{savingWorkspace ? "Creating..." : "Create and switch"}</button>
+          </form>
+        )}
+        {workspaceError && <div className="workspace-error" role="alert">{workspaceError}</div>}
+        <nav className={`nav${menuOpen ? " open" : ""}`}>
+          <NavLink to="/" end onClick={() => setMenuOpen(false)}>Dashboard</NavLink>
+          <NavLink to="/billing" onClick={() => setMenuOpen(false)}>Billing</NavLink>
+          <NavLink to="/clients" onClick={() => setMenuOpen(false)}>Clients</NavLink>
+          <NavLink to="/invoices" onClick={() => setMenuOpen(false)}>Invoices</NavLink>
+          <NavLink to="/analytics" onClick={() => setMenuOpen(false)}>Analytics</NavLink>
         </nav>
       </aside>
       <main className="main">
@@ -24,7 +84,9 @@ export default function Layout() {
           </div>
           <button className="btn secondary" onClick={() => void logout()}>Log out</button>
         </div>
-        <Outlet />
+        <div className="outlet" key={workspace?.id}>
+          <Outlet />
+        </div>
       </main>
     </div>
   );

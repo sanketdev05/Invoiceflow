@@ -10,6 +10,8 @@ import notificationRoutes from "./routes/notificationRoutes.js";
 import clientRoutes from "./routes/clientRoutes.js";
 import invoiceRoutes from "./routes/invoiceRoutes.js";
 import analyticsRoutes from "./routes/analyticsRoutes.js";
+import workspaceRoutes from "./routes/workspaceRoutes.js";
+import dashboardRoutes from "./routes/dashboardRoutes.js";
 
 export function createApp() {
   const app = express();
@@ -24,6 +26,8 @@ export function createApp() {
   });
 
   app.use("/api/auth", authRoutes);
+  app.use("/api/workspaces", workspaceRoutes);
+  app.use("/api/dashboard", dashboardRoutes);
   app.use("/api/billing", billingRoutes);
   app.use("/api/notifications", notificationRoutes);
   app.use("/api/clients", clientRoutes);

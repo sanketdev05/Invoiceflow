@@ -50,7 +50,7 @@ npx prisma validate
 npx prisma generate
 ```
 
-For the invoice workspace-integrity integration test, use a dedicated local PostgreSQL database named `invoiceflow_constraint_test`. Set both URLs to that database before applying migrations and running the test:
+For PostgreSQL integration tests, use a dedicated local PostgreSQL database named `invoiceflow_constraint_test`. The tests cover invoice workspace integrity, owner-only workspace selection, and dashboard data isolation. Set both URLs to that database before applying migrations and running the tests:
 
 ```powershell
 $env:TEST_DATABASE_URL = "postgresql://<user>:<password>@localhost:5432/invoiceflow_constraint_test?schema=public"

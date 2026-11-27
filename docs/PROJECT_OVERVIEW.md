@@ -24,7 +24,7 @@ It is intentionally an MVP: some capabilities are implemented as stubs or simpli
 | Language | TypeScript 7 | Backend uses `NodeNext`; frontend uses `Bundler` resolution |
 | ORM/DB | Prisma 7 + PostgreSQL | Driver adapter via `@prisma/adapter-pg` + `pg` |
 | Validation | Zod 4 | Used in route input schemas |
-| Auth | JWT in httpOnly cookie + bcryptjs | Single user per workspace |
+| Auth | JWT in httpOnly cookie + bcryptjs | Each user owns one or more workspaces |
 | Frontend | React 19 + Vite 8 | React Router 7 |
 | Styling | Plain CSS | Responsive custom CSS in `frontend/src/styles/app.css` |
 
@@ -33,14 +33,16 @@ It is intentionally an MVP: some capabilities are implemented as stubs or simpli
 ### Implemented
 
 - **Auth**: register, login, logout, `/me` session endpoint.
-- **Workspace model**: one user owns one workspace.
+- **Workspace model**: one user owns multiple private workspaces; login asks the owner to choose when there is more than one.
 - **Plans**: FREE ($0, 5 invoices), PRO ($15/mo), BUSINESS ($49/mo), seeded by Prisma seed.
 - **Billing lifecycle (mock)**: checkout session creation, signed webhook events, idempotent webhook processing.
 - **Subscription states**: `INCOMPLETE`, `ACTIVE`, `PAST_DUE`, `CANCELED`, `TRIALING` enum exists; lifecycle uses core states.
 - **Grace period**: payment failure sets `PAST_DUE` + `gracePeriodEndsAt`; job/enforcement endpoint cancels overdue subscriptions and downgrades to FREE.
 - **Entitlements**: analytics, custom branding, multiple users, team management, advanced analytics, invoice limit.
 - **Notifications**: in-app notifications; optional email stub on payment failure.
-- **Clients/Invoices**: basic create/list; send/PDF endpoints are stubs that update timestamps/status and log.
+- **Dashboard**: all-plan operational metrics, a currency-scoped 12-month paid-revenue chart, recent invoices, and first-run guidance.
+- **Currency handling**: Dashboard and gated Analytics totals are scoped to one selected currency; the app does not convert or sum different currencies together.
+- **Clients/Invoices**: basic create/list; owners can record that a sent or overdue invoice was paid (this does not collect money); send/PDF endpoints remain stubs.
 - **Analytics**: summary endpoint with plan gating; CSV export gated by analytics feature.
 
 ### Stubbed / simplified
@@ -51,6 +53,7 @@ It is intentionally an MVP: some capabilities are implemented as stubs or simpli
 - **Stripe real integration**: adapter skeleton only.
 - **Invoice limit enforcement**: MVP total-invoice count check, not billing-period metering.
 - **Real payment capture**: none; mock provider simulates events.
+- **Workspace sharing**: invitations, roles, and collaboration are not implemented; workspaces are owner-only.
 
 ## Setup
 
@@ -145,6 +148,7 @@ See [backend/.env.example](../backend/.env.example). Key variables:
 | `prisma:migrate` | `prisma migrate dev` | Dev migration |
 | `prisma:seed` | `tsx prisma/seed.ts` | Seed plans |
 | `db:setup` | generate + migrate + seed | Full local DB setup |
+| `test:integration` | PostgreSQL integration tests | Test invoice workspace constraints, workspace selection, and dashboard isolation |
 
 ### Frontend
 
@@ -165,12 +169,17 @@ See [backend/.env.example](../backend/.env.example). Key variables:
 7. Enforce grace period now or wait for job: overdue `PAST_DUE` becomes `CANCELED` and downgrades to FREE.
 8. Simulate cancellation webhook: `customer.subscription.deleted` also downgrades to FREE.
 
-## Verification performed in this session
+## PostgreSQL integration tests
 
-- Backend typecheck: `cd backend; npx tsc --noEmit -p tsconfig.json` passed.
-- Backend build: `cd backend; npm run build` passed.
-- Frontend build: `cd frontend; npm run build` passed.
-- Prisma: `npx prisma validate` and `npx prisma generate` passed.
-- Prisma runtime smoke: `require('./dist/lib/prisma.js')` loaded successfully.
+Use a dedicated local PostgreSQL database named `invoiceflow_constraint_test`. Set both `TEST_DATABASE_URL` and `DATABASE_URL` to that database, apply migrations with `npx prisma migrate deploy`, then run `npm run test:integration` from `backend/`. The integration tests refuse other database names and non-local hosts. Do not use a development or production database.
 
-Not run: live DB integration/end-to-end runtime against a configured PostgreSQL instance (DB was not configured in-session).
+## Verification
+
+The workspace/dashboard implementation was validated with:
+
+- Prisma schema validation and client generation.
+- Backend and frontend production builds.
+- PostgreSQL integration tests against a disposable local `invoiceflow_constraint_test` database.
+- Browser checks for first-run onboarding, client/invoice creation, workspace creation and login selection, and phone-width invoice cards without horizontal page overflow.
+
+The PostgreSQL checks do not imply that any development or production database was migrated.
