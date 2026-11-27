@@ -311,11 +311,44 @@ test("workspace login, switching, creation, and dashboard data remain owner-scop
     where: { workspaceId_number: { workspaceId: firstWorkspace.id, number: `DRAFT-${suffix}` } }
   });
   assert.ok(draftInvoice);
+  const dueDateUpdate = await fetch(`${baseUrl}/api/invoices/${draftInvoice.id}`, {
+    method: "PATCH",
+    headers: { cookie, "content-type": "application/json" },
+    body: JSON.stringify({ dueDate: "2030-04-15" })
+  });
+  assert.equal(dueDateUpdate.status, 200);
+  const updatedDueDate = await dueDateUpdate.json() as { invoice: { dueDate: string | null } };
+  assert.equal(updatedDueDate.invoice.dueDate?.slice(0, 10), "2030-04-15");
+
+  const invalidDueDate = await fetch(`${baseUrl}/api/invoices/${draftInvoice.id}`, {
+    method: "PATCH",
+    headers: { cookie, "content-type": "application/json" },
+    body: JSON.stringify({ dueDate: "2030-02-30" })
+  });
+  assert.equal(invalidDueDate.status, 400);
+
+  const pdfResponse = await fetch(`${baseUrl}/api/invoices/${draftInvoice.id}/pdf`, {
+    method: "POST",
+    headers: { cookie }
+  });
+  assert.equal(pdfResponse.status, 200);
+  assert.match(pdfResponse.headers.get("content-type") ?? "", /application\/pdf/);
+  assert.match(pdfResponse.headers.get("content-disposition") ?? "", /\.pdf/);
+  const pdfBytes = Buffer.from(await pdfResponse.arrayBuffer());
+  assert.equal(pdfBytes.subarray(0, 5).toString(), "%PDF-");
+
   const draftMarkPaidResponse = await fetch(`${baseUrl}/api/invoices/${draftInvoice.id}/mark-paid`, {
     method: "POST",
     headers: { cookie }
   });
   assert.equal(draftMarkPaidResponse.status, 409);
+
+  const paidDueDateUpdate = await fetch(`${baseUrl}/api/invoices/${sentInvoice.id}`, {
+    method: "PATCH",
+    headers: { cookie, "content-type": "application/json" },
+    body: JSON.stringify({ dueDate: "2030-04-15" })
+  });
+  assert.equal(paidDueDateUpdate.status, 409);
 
   const secondWorkspaceInvoice = await prisma.invoice.findUnique({
     where: { workspaceId_number: { workspaceId: secondWorkspace.id, number: `SECOND-PAID-${suffix}` } }

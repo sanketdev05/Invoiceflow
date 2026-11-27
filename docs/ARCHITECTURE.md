@@ -166,9 +166,10 @@ PostgreSQL
 ### Invoices
 - `GET /api/invoices`
 - `POST /api/invoices`
-- `POST /api/invoices/:id/send` (stub)
+- `PATCH /api/invoices/:id` (update due date for unpaid invoices)
+- `POST /api/invoices/:id/send` (Resend email with generated PDF attachment; requires configured sender and API key)
 - `POST /api/invoices/:id/mark-paid` (records a manual payment status/date; does not collect money)
-- `POST /api/invoices/:id/pdf` (stub)
+- `POST /api/invoices/:id/pdf` (generates and downloads a PDF)
 
 ### Analytics
 - `GET /api/analytics/summary` (plan-gated)
@@ -188,8 +189,8 @@ PostgreSQL
 - **BillingPage**: plans, checkout, mock lifecycle actions, notifications.
 - **MockCheckoutPage**: simulates hosted checkout completion/cancel.
 - **ClientsPage**: basic client create/list.
-- **InvoicesPage**: basic invoice create/list, stub send/PDF actions.
-- **AnalyticsPage**: gated summary and export.
+- **InvoicesPage**: create invoices with due dates, edit due dates on unpaid invoices, download PDFs, and send confirmed Resend emails with PDF attachments.
+- **AnalyticsPage**: gated summary/export; Business-plan status counts are presented as a chart and table, not raw JSON.
 
 ## Responsiveness
 

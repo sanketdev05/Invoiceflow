@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext";
-import { formatDate, formatMoney } from "../utils/format";
+import { formatDateOnly, formatMoney } from "../utils/format";
 
 type Invoice = {
   id: string;
@@ -214,7 +214,7 @@ export default function DashboardPage() {
                   <tr key={invoice.id}>
                     <td className="invoice-number">{invoice.number}</td>
                     <td>{invoice.client.name}</td>
-                    <td>{formatDate(invoice.dueDate, "No due date")}</td>
+                    <td>{formatDateOnly(invoice.dueDate, "No due date")}</td>
                     <td>{formatMoney(invoice.amountCents, invoice.currency)}</td>
                     <td><span className={`badge ${invoice.status.toLowerCase()}`}>{invoice.status}</span></td>
                   </tr>
@@ -231,7 +231,7 @@ export default function DashboardPage() {
                 </div>
                 <strong>{invoice.client.name}</strong>
                 <div className="invoice-mobile-meta">
-                  <span>Due {formatDate(invoice.dueDate, "date not set")}</span>
+                  <span>Due {formatDateOnly(invoice.dueDate, "date not set")}</span>
                   <strong>{formatMoney(invoice.amountCents, invoice.currency)}</strong>
                 </div>
               </article>

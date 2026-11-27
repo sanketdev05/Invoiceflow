@@ -1,9 +1,9 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api/client";
-import { formatDate, formatMoney } from "../utils/format";
+import { formatDateOnly, formatMoney } from "../utils/format";
 
-type Client = { id: string; name: string };
+type Client = { id: string; name: string; email: string };
 type Invoice = {
   id: string;
   number: string;
@@ -19,6 +19,10 @@ export default function InvoicesPage() {
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [clientId, setClientId] = useState("");
   const [amount, setAmount] = useState("100");
+  const [dueDate, setDueDate] = useState("");
+  const [editingInvoiceId, setEditingInvoiceId] = useState("");
+  const [dueDateDraft, setDueDateDraft] = useState("");
+  const [savingDueDateId, setSavingDueDateId] = useState("");
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
@@ -45,16 +49,22 @@ export default function InvoicesPage() {
     try {
       await api("/api/invoices", {
         method: "POST",
-        body: JSON.stringify({ clientId, amountCents: Math.round(Number(amount) * 100), currency: "usd" })
+        body: JSON.stringify({
+          clientId,
+          amountCents: Math.round(Number(amount) * 100),
+          currency: "usd",
+          ...(dueDate ? { dueDate } : {})
+        })
       });
       setMessage("Invoice created.");
+      setDueDate("");
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create invoice");
     }
   };
 
-  const action = async (id: string, path: string) => {
+  const action = async (path: string) => {
     setError("");
     setMessage("");
     try {
@@ -66,9 +76,98 @@ export default function InvoicesPage() {
     }
   };
 
-  const markPaid = async (id: string) => {
+  const sendInvoice = async (invoice: Invoice) => {
+    if (!invoice.client.email) {
+      setError("Add an email address to this client before sending the invoice.");
+      return;
+    }
+    if (!window.confirm(`Send ${invoice.number} to ${invoice.client.email} with the invoice PDF attached?`)) return;
+    await action(`/api/invoices/${invoice.id}/send`);
+  };
+
+  const downloadPdf = async (invoice: Invoice) => {
+    setError("");
+    setMessage("");
+    try {
+      const response = await fetch(`/api/invoices/${invoice.id}/pdf`, {
+        method: "POST",
+        credentials: "include"
+      });
+      if (!response.ok) {
+        const result = await response.json() as { message?: string };
+        throw new Error(result.message || `Request failed: ${response.status}`);
+      }
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${invoice.number}.pdf`;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setMessage(`Downloaded ${invoice.number}.pdf.`);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to download invoice PDF");
+    }
+  };
+
+  const startDueDateEdit = (invoice: Invoice) => {
+    setEditingInvoiceId(invoice.id);
+    setDueDateDraft(invoice.dueDate ? new Date(invoice.dueDate).toISOString().slice(0, 10) : "");
+    setError("");
+    setMessage("");
+  };
+
+  const saveDueDate = async (invoiceId: string) => {
+    setSavingDueDateId(invoiceId);
+    setError("");
+    setMessage("");
+    try {
+      await api(`/api/invoices/${invoiceId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ dueDate: dueDateDraft || null })
+      });
+      setEditingInvoiceId("");
+      setMessage("Due date updated.");
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update due date");
+    } finally {
+      setSavingDueDateId("");
+    }
+  };
+
+  const dueDateControl = (invoice: Invoice) => {
+    if (editingInvoiceId === invoice.id) {
+      return (
+        <div className="due-date-editor">
+          <input
+            type="date"
+            aria-label={`Due date for ${invoice.number}`}
+            value={dueDateDraft}
+            onChange={(event) => setDueDateDraft(event.target.value)}
+          />
+          <button className="btn secondary" onClick={() => void saveDueDate(invoice.id)} disabled={savingDueDateId === invoice.id}>
+            {savingDueDateId === invoice.id ? "Saving..." : "Save"}
+          </button>
+          <button className="btn secondary" onClick={() => setEditingInvoiceId("")} disabled={savingDueDateId === invoice.id}>Cancel</button>
+        </div>
+      );
+    }
+    return (
+      <div className="due-date-value">
+        <span>{formatDateOnly(invoice.dueDate, "No due date")}</span>
+        {invoice.status !== "PAID" && invoice.status !== "VOID" && (
+          <button className="text-button" onClick={() => startDueDateEdit(invoice)}>Edit</button>
+        )}
+      </div>
+    );
+  };
+
+  const markPaid = async (invoice: Invoice) => {
     if (!window.confirm("Record this invoice as paid? This will not collect payment.")) return;
-    await action(id, `/api/invoices/${id}/mark-paid`);
+    await action(`/api/invoices/${invoice.id}/mark-paid`);
   };
 
   return (
@@ -95,12 +194,13 @@ export default function InvoicesPage() {
                 </select>
               </label>
               <label className="field"><span>Amount (USD)</span><input type="number" min="1" step="1" value={amount} onChange={(event) => setAmount(event.target.value)} required /></label>
+              <label className="field"><span>Due date <span className="muted">(optional)</span></span><input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} /></label>
               <button className="btn" disabled={!clientId}>Create invoice</button>
             </form>
           )}
           <details className="demo-details">
             <summary>About demo actions</summary>
-            <p className="muted">Mark paid records that you received payment; it does not collect money. Email delivery and PDF generation remain stubbed in this MVP.</p>
+            <p className="muted">Mark paid records that you received payment; it does not collect money. Email delivery requires a configured Resend account.</p>
           </details>
         </section>
         <section className="card stack">
@@ -122,15 +222,17 @@ export default function InvoicesPage() {
                 <tr key={invoice.id}>
                   <td className="invoice-number">{invoice.number}</td>
                   <td>{invoice.client?.name}</td>
-                  <td>{formatDate(invoice.dueDate, "No due date")}</td>
+                  <td>{dueDateControl(invoice)}</td>
                   <td>{formatMoney(invoice.amountCents, invoice.currency)}</td>
                   <td><span className={`badge ${invoice.status.toLowerCase()}`}>{invoice.status}</span></td>
                   <td className="invoice-actions">
-                    <button className="btn secondary" onClick={() => void action(invoice.id, `/api/invoices/${invoice.id}/send`)}>Send</button>
-                    {(invoice.status === "SENT" || invoice.status === "OVERDUE") && (
-                      <button className="btn secondary" onClick={() => void markPaid(invoice.id)}>Mark paid</button>
+                    {invoice.status !== "PAID" && invoice.status !== "VOID" && (
+                      <button className="btn secondary" onClick={() => void sendInvoice(invoice)}>Send</button>
                     )}
-                    <button className="btn secondary" onClick={() => void action(invoice.id, `/api/invoices/${invoice.id}/pdf`)}>PDF</button>
+                    {(invoice.status === "SENT" || invoice.status === "OVERDUE") && (
+                      <button className="btn secondary" onClick={() => void markPaid(invoice)}>Mark paid</button>
+                    )}
+                    <button className="btn secondary" onClick={() => void downloadPdf(invoice)}>PDF</button>
                   </td>
                 </tr>
               ))}
@@ -143,13 +245,15 @@ export default function InvoicesPage() {
             <article className="invoice-mobile-card" key={invoice.id}>
               <div className="invoice-mobile-heading"><strong>{invoice.number}</strong><span className={`badge ${invoice.status.toLowerCase()}`}>{invoice.status}</span></div>
               <strong>{invoice.client?.name}</strong>
-              <div className="invoice-mobile-meta"><span>Due {formatDate(invoice.dueDate, "date not set")}</span><strong>{formatMoney(invoice.amountCents, invoice.currency)}</strong></div>
+              <div className="invoice-mobile-meta"><div>Due {dueDateControl(invoice)}</div><strong>{formatMoney(invoice.amountCents, invoice.currency)}</strong></div>
               <div className="row invoice-mobile-actions">
-                <button className="btn secondary" onClick={() => void action(invoice.id, `/api/invoices/${invoice.id}/send`)}>Send</button>
-                {(invoice.status === "SENT" || invoice.status === "OVERDUE") && (
-                  <button className="btn secondary" onClick={() => void markPaid(invoice.id)}>Mark paid</button>
+                {invoice.status !== "PAID" && invoice.status !== "VOID" && (
+                  <button className="btn secondary" onClick={() => void sendInvoice(invoice)}>Send</button>
                 )}
-                <button className="btn secondary" onClick={() => void action(invoice.id, `/api/invoices/${invoice.id}/pdf`)}>PDF</button>
+                {(invoice.status === "SENT" || invoice.status === "OVERDUE") && (
+                  <button className="btn secondary" onClick={() => void markPaid(invoice)}>Mark paid</button>
+                )}
+                <button className="btn secondary" onClick={() => void downloadPdf(invoice)}>PDF</button>
               </div>
             </article>
           ))}

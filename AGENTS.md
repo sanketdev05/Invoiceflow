@@ -79,7 +79,7 @@ npm run preview
 - **Prisma 7 runtime** requires a driver adapter; backend uses `@prisma/adapter-pg` in `backend/src/lib/prisma.ts` and `backend/prisma/seed.ts`.
 - **Backend TypeScript** uses `NodeNext` module resolution; relative imports in backend `.ts` source use `.js` extensions.
 - **Mock billing is the default**. Real Stripe is a skeleton adapter, not a complete integration.
-- **This is an MVP**. PDF generation, invoice email delivery, exports/reporting, and billing-period metering are intentionally stubbed/minimal.
+- **This is an MVP**. Invoice PDFs and email delivery are implemented with PDFKit and Resend; configure `RESEND_API_KEY` and a verified `EMAIL_FROM` in `backend/.env`. Email notifications for subscription events, billing-period metering, and advanced reporting remain stubbed/minimal.
 - **Existing database migrations**: a populated schema without matching Prisma migration history is not automatically adopted; `prisma migrate deploy` reports P3005 and requires a deliberate baseline. Do not reset or baseline a valuable database without verifying its schema, migration history, and backup.
 - **Invoice workspace constraint**: the migration rolls back its DDL if existing invoices mismatch their clients' workspaces. Correct any offending data and explicitly resolve a recorded failed migration before retrying; do not modify an existing database without approval.
 

@@ -23,6 +23,7 @@ export const env = {
   gracePeriodDays: Number(process.env.GRACE_PERIOD_DAYS ?? 7),
   stripeSecretKey: process.env.STRIPE_SECRET_KEY ?? "",
   stripeWebhookSecret: process.env.STRIPE_WEBHOOK_SECRET ?? "",
-  emailProvider: (process.env.EMAIL_PROVIDER ?? "stub").toLowerCase(),
-  emailFrom: process.env.EMAIL_FROM ?? "InvoiceFlow <no-reply@invoiceflow.local>"
+  emailProvider: (process.env.EMAIL_PROVIDER ?? "resend").toLowerCase(),
+  emailFrom: process.env.EMAIL_FROM ?? "InvoiceFlow <no-reply@invoiceflow.local>",
+  resendApiKey: process.env.RESEND_API_KEY ?? ""
 };

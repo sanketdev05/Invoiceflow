@@ -1,6 +1,7 @@
 import { FormEvent, useState } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
+import AppFooter from "./AppFooter";
 
 export default function Layout() {
   const { user, workspace, workspaces, logout, switchWorkspace, createWorkspace } = useAuth();
@@ -45,8 +46,8 @@ export default function Layout() {
       <aside className="sidebar">
         <div className="sidebar-heading">
           <h1>InvoiceFlow</h1>
-          <button className="btn secondary menu-toggle" type="button" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>
-            {menuOpen ? "Close menu" : "Menu"}
+          <button className="btn secondary menu-toggle" type="button" aria-label={menuOpen ? "Close navigation" : "Open navigation"} aria-controls="primary-navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>
+            <span className={`menu-icon${menuOpen ? " is-open" : ""}`} aria-hidden="true"><span /><span /><span /></span>
           </button>
         </div>
         <label className="workspace-select">
@@ -68,7 +69,7 @@ export default function Layout() {
           </form>
         )}
         {workspaceError && <div className="workspace-error" role="alert">{workspaceError}</div>}
-        <nav className={`nav${menuOpen ? " open" : ""}`}>
+        <nav id="primary-navigation" className={`nav${menuOpen ? " open" : ""}`}>
           <NavLink to="/" end onClick={() => setMenuOpen(false)}>Dashboard</NavLink>
           <NavLink to="/billing" onClick={() => setMenuOpen(false)}>Billing</NavLink>
           <NavLink to="/clients" onClick={() => setMenuOpen(false)}>Clients</NavLink>
@@ -80,13 +81,13 @@ export default function Layout() {
         <div className="topbar">
           <div>
             <div style={{ fontWeight: 700 }}>{user?.name}</div>
-            <div className="muted">{user?.email}</div>
           </div>
           <button className="btn secondary" onClick={() => void logout()}>Log out</button>
         </div>
         <div className="outlet" key={workspace?.id}>
           <Outlet />
         </div>
+        <AppFooter />
       </main>
     </div>
   );

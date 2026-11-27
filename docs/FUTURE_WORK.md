@@ -14,17 +14,18 @@ This document captures known gaps, constraints, and recommended next steps for I
 - Grace-period enforcement path
 - Plan-based entitlement checks on server
 - Responsive frontend layout for mobile through large screens
+- Invoice PDF generation and Resend email delivery with a PDF attachment
+- Due dates on creation and editing for unpaid invoices
 - Backend/frontend build and typecheck pass on upgraded dependencies
 
 ### What is intentionally incomplete
 
 - Real Stripe integration (skeleton only)
-- Real email provider integration (stub/unconfigured placeholders)
-- PDF generation (stub)
-- Invoice sending (stub)
+- Subscription-event email delivery (stub)
+- Invoice delivery logs, bounce handling, and automated retry workflow
 - Billing-period-aware invoice metering
 - Production security hardening and observability
-- Automated tests
+- Comprehensive automated tests beyond the focused invoice-delivery and PostgreSQL integration coverage
 
 ## Restrictions and guardrails
 
@@ -51,9 +52,8 @@ This document captures known gaps, constraints, and recommended next steps for I
 |---|---|---|---|
 | Invoice limit | Uses total invoice count, not billing period | Incorrect enforcement over time | Add billing-period metering table/window based on subscription period |
 | Stripe | `StripeBillingProvider` is skeleton | No real payments | Implement Stripe SDK, webhook verification, event normalization mapping |
-| Email | Real providers not configured | Users miss real emails | Implement SMTP/Resend/SendGrid provider with retries and observability |
-| PDF | Stub endpoint only | No actual invoice PDF | Add PDF renderer/service and secure file storage/download |
-| Invoice delivery | Send endpoint stub | No real delivery | Integrate email provider + delivery status tracking |
+| Invoice delivery | Resend acceptance is recorded, but later delivery/bounce status is not tracked | Failed or bounced email may go unnoticed | Add delivery event tracking and a retry/reconciliation workflow |
+| Invoice template | Uses current workspace/client/invoice fields only | Cannot show issuer address, logo, tax, or payment instructions | Add invoice/business profile fields before expanding the PDF template |
 | Auth/security | No CSRF token/rate limiting/account lockout | Abuse/security gaps | Add rate limiting, CSRF strategy as needed, audit logging, password reset flows |
 | Observability | Console logs only | Hard to debug production | Add structured logging, request IDs, error tracking, metrics |
 | Tests | Focused PostgreSQL integration coverage exists for workspace integrity and dashboard isolation | Billing lifecycle and most UI flows remain untested | Add integration/E2E tests for billing lifecycle and entitlements |
@@ -70,10 +70,10 @@ This document captures known gaps, constraints, and recommended next steps for I
    - Verify Stripe signatures and map events carefully.
 3. **Make invoice limit period-aware**
    - Track invoice usage by billing cycle; keep plan limits configurable.
-4. **Implement real email delivery**
-   - Start with one provider; add templating and delivery logs.
-5. **Add PDF/export features properly**
-   - Replace stubs with real generation and access control.
+4. **Improve invoice delivery reliability**
+   - Add delivery logs, bounce handling, and retry/reconciliation without resending accepted messages.
+5. **Expand invoice details**
+   - Add business profile, tax, and payment-instruction fields before extending PDF content.
 6. **Production hardening**
    - Rate limiting, structured logs, monitoring, secrets management, migration/backup strategy.
 

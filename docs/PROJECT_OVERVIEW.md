@@ -42,14 +42,13 @@ It is intentionally an MVP: some capabilities are implemented as stubs or simpli
 - **Notifications**: in-app notifications; optional email stub on payment failure.
 - **Dashboard**: all-plan operational metrics, a currency-scoped 12-month paid-revenue chart, recent invoices, and first-run guidance.
 - **Currency handling**: Dashboard and gated Analytics totals are scoped to one selected currency; the app does not convert or sum different currencies together.
-- **Clients/Invoices**: basic create/list; owners can record that a sent or overdue invoice was paid (this does not collect money); send/PDF endpoints remain stubs.
-- **Analytics**: summary endpoint with plan gating; CSV export gated by analytics feature.
+- **Clients/Invoices**: create/list with due dates; due dates can be edited on unpaid invoices. Owners can record that a sent or overdue invoice was paid (this does not collect money). Invoice PDFs download directly and can be attached to a Resend email after recipient confirmation.
+- **Analytics**: currency-scoped financial summary and Business-plan invoice counts by status shown as a chart and table; CSV export gated by analytics feature.
 
 ### Stubbed / simplified
 
-- **PDF generation**: stub endpoint/log only.
-- **Invoice email sending**: stub endpoint/log only.
-- **Email providers**: stub default; SMTP/Resend/SendGrid placeholders not implemented.
+- **Subscription email notifications**: remain stubbed; invoice delivery uses Resend.
+- **Invoice delivery tracking**: provider acceptance is recorded as sent, but delivery logs, bounce handling, and automated retry workflows are not implemented.
 - **Stripe real integration**: adapter skeleton only.
 - **Invoice limit enforcement**: MVP total-invoice count check, not billing-period metering.
 - **Real payment capture**: none; mock provider simulates events.
@@ -132,8 +131,9 @@ See [backend/.env.example](../backend/.env.example). Key variables:
 | `MOCK_WEBHOOK_SECRET` | Mock webhook signature secret | `mock_webhook_secret` |
 | `GRACE_PERIOD_DAYS` | Days before past-due cancellation | `7` |
 | `STRIPE_*` | Future Stripe integration | empty/placeholders |
-| `EMAIL_PROVIDER` | `stub`/`smtp`/`resend`/`sendgrid` | `stub` |
-| `EMAIL_FROM` | Sender identity for stub/provider emails | `InvoiceFlow <...>` |
+| `EMAIL_PROVIDER` | Invoice email provider (`resend`) | `resend` |
+| `RESEND_API_KEY` | Resend API key for invoice delivery | empty; configure locally |
+| `EMAIL_FROM` | Verified sender identity for invoice emails | `InvoiceFlow <...>` |
 
 ## Scripts
 

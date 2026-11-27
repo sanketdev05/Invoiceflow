@@ -5,16 +5,28 @@ import { prisma } from "../lib/prisma.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { requireAuth, AuthedRequest } from "../middleware/auth.js";
 import { getWorkspaceEntitlements } from "../services/entitlementService.js";
+import { env } from "../config/env.js";
+import { deliverInvoiceEmail, InvoiceEmailError, renderInvoicePdf } from "../services/invoiceDelivery.js";
 
 const router = Router();
+
+const dateOnlySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
+  const date = new Date(`${value}T12:00:00.000Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}, "Due date must be a valid date");
+
+function toStoredDate(value: string) {
+  return new Date(`${value}T00:00:00.000Z`);
+}
 
 const invoiceSchema = z.object({
   clientId: z.string().min(1),
   amountCents: z.number().int().positive(),
   currency: z.string().default("usd"),
-  dueDate: z.string().optional(),
+  dueDate: dateOnlySchema.optional(),
   notes: z.string().optional()
 });
+const invoiceUpdateSchema = z.object({ dueDate: z.union([dateOnlySchema, z.null()]) }).strict();
 
 router.get("/", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
   const invoices = await prisma.invoice.findMany({
@@ -26,7 +38,11 @@ router.get("/", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
 }));
 
 router.post("/", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
-  const input = invoiceSchema.parse(req.body);
+  const parsedInput = invoiceSchema.safeParse(req.body);
+  if (!parsedInput.success) {
+    return res.status(400).json({ message: parsedInput.error.issues[0]?.message ?? "Invalid invoice details." });
+  }
+  const input = parsedInput.data;
   const entitlements = await getWorkspaceEntitlements(req.auth!.workspaceId);
 
   if (entitlements.invoiceLimit !== null) {
@@ -49,7 +65,7 @@ router.post("/", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
       number: `INV-${randomUUID().slice(0, 8).toUpperCase()}`,
       amountCents: input.amountCents,
       currency: input.currency,
-      dueDate: input.dueDate ? new Date(input.dueDate) : undefined,
+      dueDate: input.dueDate ? toStoredDate(input.dueDate) : undefined,
       notes: input.notes
     },
     include: { client: true }
@@ -59,15 +75,68 @@ router.post("/", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
 
 router.post("/:id/send", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
   const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-  const invoice = await prisma.invoice.findFirst({ where: { id, workspaceId: req.auth!.workspaceId }, include: { client: true } });
+  const invoice = await prisma.invoice.findFirst({
+    where: { id, workspaceId: req.auth!.workspaceId },
+    include: { client: true, workspace: true }
+  });
   if (!invoice) return res.status(404).json({ message: "Invoice not found" });
+  if (invoice.status === "PAID" || invoice.status === "VOID") {
+    return res.status(409).json({ message: "Paid or void invoices cannot be sent." });
+  }
+  if (env.emailProvider !== "resend" || !env.resendApiKey) {
+    return res.status(503).json({ message: "Email delivery is not configured. Set EMAIL_PROVIDER=resend and configure RESEND_API_KEY in the backend environment." });
+  }
+
+  const pdf = await renderInvoicePdf(invoice);
+  try {
+    await deliverInvoiceEmail({
+      apiKey: env.resendApiKey,
+      from: env.emailFrom,
+      to: invoice.client.email,
+      invoiceNumber: invoice.number,
+      workspaceName: invoice.workspace.name,
+      pdf
+    });
+  } catch (error) {
+    if (error instanceof InvoiceEmailError) {
+      return res.status(502).json({ message: error.message });
+    }
+    throw error;
+  }
+
   const updated = await prisma.invoice.update({
     where: { id: invoice.id },
-    data: { status: "SENT", sentAt: new Date() },
+    data: {
+      status: invoice.status === "DRAFT" ? "SENT" : invoice.status,
+      sentAt: new Date(),
+      pdfGeneratedAt: new Date()
+    },
     include: { client: true }
   });
-  console.log("[STUB:EMAIL] Invoice send requested", { invoiceId: invoice.id, to: invoice.client.email });
-  res.json({ invoice: updated, stub: true, message: "Email sending is stubbed in this MVP. Add a real email provider to deliver invoices." });
+  res.json({ invoice: updated, message: `Invoice emailed to ${invoice.client.email}.` });
+}));
+
+router.patch("/:id", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
+  const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  const parsedInput = invoiceUpdateSchema.safeParse(req.body);
+  if (!parsedInput.success) {
+    return res.status(400).json({ message: parsedInput.error.issues[0]?.message ?? "Invalid invoice details." });
+  }
+  const input = parsedInput.data;
+  const invoice = await prisma.invoice.findFirst({
+    where: { id, workspaceId: req.auth!.workspaceId }
+  });
+  if (!invoice) return res.status(404).json({ message: "Invoice not found" });
+  if (invoice.status === "PAID" || invoice.status === "VOID") {
+    return res.status(409).json({ message: "Due dates can only be changed on unpaid invoices." });
+  }
+
+  const updated = await prisma.invoice.update({
+    where: { id: invoice.id },
+    data: { dueDate: input.dueDate === null ? null : toStoredDate(input.dueDate) },
+    include: { client: true }
+  });
+  res.json({ invoice: updated });
 }));
 
 router.post("/:id/mark-paid", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
@@ -92,14 +161,18 @@ router.post("/:id/mark-paid", requireAuth, asyncHandler(async (req: AuthedReques
 
 router.post("/:id/pdf", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
   const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-  const invoice = await prisma.invoice.findFirst({ where: { id, workspaceId: req.auth!.workspaceId } });
+  const invoice = await prisma.invoice.findFirst({
+    where: { id, workspaceId: req.auth!.workspaceId },
+    include: { client: true, workspace: true }
+  });
   if (!invoice) return res.status(404).json({ message: "Invoice not found" });
-  const updated = await prisma.invoice.update({
+  const pdf = await renderInvoicePdf(invoice);
+  await prisma.invoice.update({
     where: { id: invoice.id },
     data: { pdfGeneratedAt: new Date() }
   });
-  console.log("[STUB:PDF] PDF generation requested", { invoiceId: invoice.id });
-  res.json({ invoice: updated, stub: true, message: "PDF generation is stubbed in this MVP." });
+  const filename = `${invoice.number.replace(/[^a-zA-Z0-9._-]/g, "-")}.pdf`;
+  res.type("application/pdf").attachment(filename).send(pdf);
 }));
 
 export default router;

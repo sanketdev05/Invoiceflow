@@ -9,8 +9,8 @@ InvoiceFlow is a SaaS billing-lifecycle MVP for freelancers/small businesses. Th
 - **Mock billing (Stripe-like)**: Checkout session creation, signed webhook events, idempotent webhook processing.
 - **Subscription lifecycle**: `checkout.session.completed` / `customer.subscription.updated` -> active, `invoice.payment_failed` -> `past_due` + grace period + notification, grace expiry or cancellation webhook -> `canceled` + downgrade to FREE.
 - **Feature gating**: Plan/status-based entitlements for analytics, branding, team/advanced features, and invoice limits.
-- **Stubs**: Clients/invoices CRUD-lite UI, send-email/PDF/export endpoints stubbed/logged.
-- **Notifications**: In-app notifications + stub email log. Email provider abstraction supports adding real providers later.
+- **Invoices**: Client-scoped invoice creation with due dates, editable due dates on unpaid invoices, generated PDF downloads, and confirmed Resend email delivery with PDF attachments.
+- **Notifications**: In-app notifications; subscription payment-failure email remains a stub.
 
 ## Stack
 
@@ -116,15 +116,11 @@ The billing layer is behind `backend/src/billing/BillingProvider.ts`.
 
 ## Email provider notes
 
-Email is abstracted in `backend/src/services/emailService.ts`.
-
-- Default: `EMAIL_PROVIDER=stub` logs emails to console.
-- Add real providers by implementing `EmailProvider.send` and wiring env config.
-- Payment-failure notifications already call this abstraction.
+Invoice email delivery uses Resend. Set `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, and a verified `EMAIL_FROM` in `backend/.env`; see [backend/.env.example](backend/.env.example). Sending requires an explicit confirmation in the UI and attaches the generated invoice PDF. Subscription payment-failure emails remain stubbed.
 
 ## Important MVP limitations
 
-- PDF generation, invoice email delivery, and export/reporting are stubbed/minimal.
+- Subscription email notifications and advanced reporting remain stubbed/minimal.
 - Invoice limit enforcement is a simple MVP rule (total invoice count check) and should be replaced with billing-period-aware metering.
 - No real payment capture; mock provider simulates lifecycle.
 - No git commit/push was performed.
