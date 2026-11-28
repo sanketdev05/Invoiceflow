@@ -7,9 +7,11 @@ export default function Layout() {
   const { user, workspace, workspaces, logout, switchWorkspace, createWorkspace } = useAuth();
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [workspaceName, setWorkspaceName] = useState("");
   const [workspaceError, setWorkspaceError] = useState("");
+  const [logoutError, setLogoutError] = useState("");
   const [savingWorkspace, setSavingWorkspace] = useState(false);
 
   const onWorkspaceChange = async (workspaceId: string) => {
@@ -41,6 +43,16 @@ export default function Layout() {
     }
   };
 
+  const onLogout = async () => {
+    setLogoutError("");
+    try {
+      await logout();
+      navigate("/landing");
+    } catch (err) {
+      setLogoutError(err instanceof Error ? err.message : "Could not log out");
+    }
+  };
+
   return (
     <div className="shell">
       <aside className="sidebar">
@@ -50,39 +62,60 @@ export default function Layout() {
             <span className={`menu-icon${menuOpen ? " is-open" : ""}`} aria-hidden="true"><span /><span /><span /></span>
           </button>
         </div>
-        <label className="workspace-select">
-          <span>Workspace</span>
-          <select value={workspace?.id ?? ""} onChange={(event) => void onWorkspaceChange(event.target.value)} aria-label="Active workspace">
-            {workspaces.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </select>
-        </label>
-        <button className="workspace-create-toggle" type="button" onClick={() => { setCreateOpen(!createOpen); setWorkspaceError(""); }}>
-          {createOpen ? "Cancel" : "+ Create workspace"}
-        </button>
-        {createOpen && (
-          <form className="workspace-create-form" onSubmit={(event) => void onCreateWorkspace(event)}>
-            <label className="field">
-              <span>New workspace name</span>
-              <input value={workspaceName} onChange={(event) => setWorkspaceName(event.target.value)} maxLength={100} required />
-            </label>
-            <button className="btn secondary" type="submit" disabled={savingWorkspace}>{savingWorkspace ? "Creating..." : "Create and switch"}</button>
-          </form>
-        )}
-        {workspaceError && <div className="workspace-error" role="alert">{workspaceError}</div>}
-        <nav id="primary-navigation" className={`nav${menuOpen ? " open" : ""}`}>
-          <NavLink to="/" end onClick={() => setMenuOpen(false)}>Dashboard</NavLink>
-          <NavLink to="/billing" onClick={() => setMenuOpen(false)}>Billing</NavLink>
-          <NavLink to="/clients" onClick={() => setMenuOpen(false)}>Clients</NavLink>
-          <NavLink to="/invoices" onClick={() => setMenuOpen(false)}>Invoices</NavLink>
-          <NavLink to="/analytics" onClick={() => setMenuOpen(false)}>Analytics</NavLink>
-        </nav>
+        <div className={`sidebar-content${menuOpen ? " open" : ""}`}>
+          <label className="workspace-select">
+            <span>Workspace</span>
+            <select value={workspace?.id ?? ""} onChange={(event) => void onWorkspaceChange(event.target.value)} aria-label="Active workspace">
+              {workspaces.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          </label>
+          <button className="workspace-create-toggle" type="button" onClick={() => { setCreateOpen(!createOpen); setWorkspaceError(""); }}>
+            {createOpen ? "Cancel" : "+ Create workspace"}
+          </button>
+          {createOpen && (
+            <form className="workspace-create-form" onSubmit={(event) => void onCreateWorkspace(event)}>
+              <label className="field">
+                <span>New workspace name</span>
+                <input value={workspaceName} onChange={(event) => setWorkspaceName(event.target.value)} maxLength={100} required />
+              </label>
+              <button className="btn secondary" type="submit" disabled={savingWorkspace}>{savingWorkspace ? "Creating..." : "Create and switch"}</button>
+            </form>
+          )}
+          {workspaceError && <div className="workspace-error" role="alert">{workspaceError}</div>}
+          <nav id="primary-navigation" className="nav">
+            <NavLink to="/" end onClick={() => setMenuOpen(false)}>Dashboard</NavLink>
+            <NavLink to="/billing" onClick={() => setMenuOpen(false)}>Billing</NavLink>
+            <NavLink to="/clients" onClick={() => setMenuOpen(false)}>Clients</NavLink>
+            <NavLink to="/invoices" onClick={() => setMenuOpen(false)}>Invoices</NavLink>
+            <NavLink to="/analytics" onClick={() => setMenuOpen(false)}>Analytics</NavLink>
+          </nav>
+          <div className="sidebar-profile">
+            <button
+              className="profile-trigger"
+              type="button"
+              aria-expanded={profileOpen}
+              aria-controls="profile-menu"
+              onClick={() => setProfileOpen((open) => !open)}
+            >
+              <span className="profile-avatar" aria-hidden="true">{user?.name.slice(0, 1).toUpperCase()}</span>
+              <span className="profile-identity">
+                <strong>{user?.name}</strong>
+                <small>{user?.email}</small>
+              </span>
+              <span className={`profile-chevron${profileOpen ? " open" : ""}`} aria-hidden="true">⌄</span>
+            </button>
+            <div id="profile-menu" className={`profile-menu${profileOpen ? " open" : ""}`} aria-hidden={!profileOpen}>
+              <button className="profile-logout" type="button" tabIndex={profileOpen ? 0 : -1} onClick={() => void onLogout()}>
+                Log out
+              </button>
+              {logoutError && <div className="profile-error" role="alert">{logoutError}</div>}
+            </div>
+          </div>
+        </div>
       </aside>
       <main className="main">
         <div className="topbar">
-          <div>
-            <div style={{ fontWeight: 700 }}>{user?.name}</div>
-          </div>
-          <button className="btn secondary" onClick={() => void logout()}>Log out</button>
+          <span className="topbar-workspace">{workspace?.name}</span>
         </div>
         <div className="outlet" key={workspace?.id}>
           <Outlet />
