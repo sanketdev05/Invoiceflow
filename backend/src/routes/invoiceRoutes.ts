@@ -13,6 +13,7 @@ import {
   prepareInvoiceEmail,
   renderInvoicePdf
 } from "../services/invoiceDelivery.js";
+import { currencyCodeSchema } from "../utils/validation.js";
 
 const router = Router();
 const deliveryLeaseMs = 60_000;
@@ -153,12 +154,12 @@ export async function reserveInvoiceEmailAttempt(
 }
 
 const invoiceSchema = z.object({
-  clientId: z.string().min(1),
-  amountCents: z.number().int().positive(),
-  currency: z.string().default("usd"),
+  clientId: z.string().trim().min(1).max(64),
+  amountCents: z.number().int().positive().max(2_147_483_647),
+  currency: currencyCodeSchema.transform((currency) => currency.toLowerCase()).default("usd"),
   dueDate: dateOnlySchema.optional(),
-  notes: z.string().optional()
-});
+  notes: z.string().trim().max(10_000).optional()
+}).strict();
 const invoiceUpdateSchema = z.object({ dueDate: z.union([dateOnlySchema, z.null()]) }).strict();
 
 router.get("/", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
@@ -171,11 +172,7 @@ router.get("/", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
 }));
 
 router.post("/", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
-  const parsedInput = invoiceSchema.safeParse(req.body);
-  if (!parsedInput.success) {
-    return res.status(400).json({ message: parsedInput.error.issues[0]?.message ?? "Invalid invoice details." });
-  }
-  const input = parsedInput.data;
+  const input = invoiceSchema.parse(req.body);
   const entitlements = await getWorkspaceEntitlements(req.auth!.workspaceId);
 
   if (entitlements.invoiceLimit !== null) {
@@ -208,10 +205,7 @@ router.post("/", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
 
 router.post("/:id/send", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
   const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-  const parsedKey = z.string().uuid().safeParse(req.get("Idempotency-Key"));
-  if (!parsedKey.success) {
-    return res.status(400).json({ message: "A UUID Idempotency-Key header is required for invoice email delivery." });
-  }
+  const idempotencyKey = z.string().uuid().parse(req.get("Idempotency-Key"));
 
   const invoice = await prisma.invoice.findFirst({
     where: { id, workspaceId: req.auth!.workspaceId },
@@ -222,7 +216,7 @@ router.post("/:id/send", requireAuth, asyncHandler(async (req: AuthedRequest, re
   const attemptWhere = {
     workspaceId_idempotencyKey: {
       workspaceId: req.auth!.workspaceId,
-      idempotencyKey: parsedKey.data
+      idempotencyKey
     }
   };
   let delivery = await prisma.invoiceEmailDeliveryAttempt.findUnique({ where: attemptWhere });
@@ -244,7 +238,7 @@ router.post("/:id/send", requireAuth, asyncHandler(async (req: AuthedRequest, re
     const reservation = await reserveInvoiceEmailAttempt(
       invoice.workspaceId,
       invoice.id,
-      parsedKey.data
+      idempotencyKey
     );
     if (reservation.kind === "limited") {
       res.setHeader("Retry-After", String(reservation.retryAfterSeconds));
@@ -421,11 +415,7 @@ router.post("/:id/send", requireAuth, asyncHandler(async (req: AuthedRequest, re
 
 router.patch("/:id", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
   const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-  const parsedInput = invoiceUpdateSchema.safeParse(req.body);
-  if (!parsedInput.success) {
-    return res.status(400).json({ message: parsedInput.error.issues[0]?.message ?? "Invalid invoice details." });
-  }
-  const input = parsedInput.data;
+  const input = invoiceUpdateSchema.parse(req.body);
   const invoice = await prisma.invoice.findFirst({
     where: { id, workspaceId: req.auth!.workspaceId }
   });

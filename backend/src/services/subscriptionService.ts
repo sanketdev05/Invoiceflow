@@ -6,14 +6,19 @@ import { getBillingProvider, NormalizedBillingEvent } from "../billing/index.js"
 import { CheckoutSessionResult } from "../billing/types.js";
 import { createNotification } from "./notificationService.js";
 
-export async function ensureWorkspaceSubscription(workspaceId: string) {
-  const freePlan = await prisma.plan.findUnique({ where: { key: "FREE" } });
+type WorkspaceSubscriptionStore = Pick<Prisma.TransactionClient, "plan" | "subscription">;
+
+export async function ensureWorkspaceSubscription(
+  workspaceId: string,
+  database: WorkspaceSubscriptionStore = prisma
+) {
+  const freePlan = await database.plan.findUnique({ where: { key: "FREE" } });
   if (!freePlan) throw new Error("FREE plan is not seeded");
 
-  const existing = await prisma.subscription.findUnique({ where: { workspaceId } });
+  const existing = await database.subscription.findUnique({ where: { workspaceId } });
   if (existing) return existing;
 
-  return prisma.subscription.create({
+  return database.subscription.create({
     data: {
       workspaceId,
       planId: freePlan.id,

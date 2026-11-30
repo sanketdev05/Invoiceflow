@@ -7,10 +7,10 @@ import { requireAuth, AuthedRequest } from "../middleware/auth.js";
 const router = Router();
 
 const clientSchema = z.object({
-  name: z.string().min(1),
-  email: z.string().email(),
-  company: z.string().optional()
-});
+  name: z.string().trim().min(1).max(100),
+  email: z.string().trim().max(254).email().transform((email) => email.toLowerCase()),
+  company: z.string().trim().max(120).optional()
+}).strict();
 
 router.get("/", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
   const clients = await prisma.client.findMany({

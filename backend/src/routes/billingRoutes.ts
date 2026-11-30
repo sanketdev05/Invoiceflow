@@ -33,7 +33,7 @@ router.get("/subscription", requireAuth, asyncHandler(async (req: AuthedRequest,
   });
 }));
 
-const checkoutSchema = z.object({ planKey: z.enum(["PRO", "BUSINESS"]) });
+const checkoutSchema = z.object({ planKey: z.enum(["PRO", "BUSINESS"]) }).strict();
 
 router.post("/checkout", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
   const { planKey } = checkoutSchema.parse(req.body);

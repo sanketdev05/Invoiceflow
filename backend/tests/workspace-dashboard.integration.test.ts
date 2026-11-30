@@ -239,6 +239,38 @@ test("workspace login, switching, creation, and dashboard data remain owner-scop
   const cookie = login.headers.get("set-cookie")?.split(";")[0];
   assert.ok(cookie);
 
+  const invalidCheckout = await fetch(`${baseUrl}/api/billing/checkout`, {
+    method: "POST",
+    headers: { cookie, "content-type": "application/json" },
+    body: JSON.stringify({ planKey: "unknown" })
+  });
+  assert.equal(invalidCheckout.status, 400);
+  const invalidCheckoutBody = await invalidCheckout.json() as { issues: { path: (string | number)[] }[] };
+  assert.deepEqual(invalidCheckoutBody.issues[0]?.path, ["planKey"]);
+
+  const invalidInvoice = await fetch(`${baseUrl}/api/invoices`, {
+    method: "POST",
+    headers: { cookie, "content-type": "application/json" },
+    body: JSON.stringify({ clientId: firstClient.id, amountCents: 2_147_483_648, currency: "usd" })
+  });
+  assert.equal(invalidInvoice.status, 400);
+  const invalidInvoiceBody = await invalidInvoice.json() as { issues: { path: (string | number)[] }[] };
+  assert.deepEqual(invalidInvoiceBody.issues[0]?.path, ["amountCents"]);
+
+  const invalidInvoiceCurrency = await fetch(`${baseUrl}/api/invoices`, {
+    method: "POST",
+    headers: { cookie, "content-type": "application/json" },
+    body: JSON.stringify({ clientId: firstClient.id, amountCents: 5000, currency: "ZZZ" })
+  });
+  assert.equal(invalidInvoiceCurrency.status, 400);
+
+  const invalidClient = await fetch(`${baseUrl}/api/clients`, {
+    method: "POST",
+    headers: { cookie, "content-type": "application/json" },
+    body: JSON.stringify({ name: " ", email: "not-an-email" })
+  });
+  assert.equal(invalidClient.status, 400);
+
   const firstDashboardResponse = await fetch(`${baseUrl}/api/dashboard`, { headers: { cookie } });
   assert.equal(firstDashboardResponse.status, 200);
   const firstDashboard = await firstDashboardResponse.json() as {
@@ -533,5 +565,15 @@ test("workspace login, switching, creation, and dashboard data remain owner-scop
   assert.deepEqual(emptyDashboard.currencies, []);
   assert.equal(emptyDashboard.clientCount, 0);
   assert.deepEqual(emptyDashboard.recentInvoices, []);
+
+  const logoutResponse = await fetch(`${baseUrl}/api/auth/logout`, {
+    method: "POST",
+    headers: { cookie: createdCookie }
+  });
+  assert.equal(logoutResponse.status, 200);
+  const revokedSessionResponse = await fetch(`${baseUrl}/api/auth/me`, { headers: { cookie: createdCookie } });
+  assert.equal(revokedSessionResponse.status, 401);
+  const otherSessionResponse = await fetch(`${baseUrl}/api/auth/me`, { headers: { cookie: switchedCookie } });
+  assert.equal(otherSessionResponse.status, 200);
 
 });

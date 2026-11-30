@@ -82,6 +82,8 @@ npm run preview
 - **This is an MVP**. Invoice PDFs and email delivery are implemented with PDFKit and Resend; configure `RESEND_API_KEY` and a verified `EMAIL_FROM` in `backend/.env`. Email notifications for subscription events, billing-period metering, and advanced reporting remain stubbed/minimal.
 - **Existing database migrations**: a populated schema without matching Prisma migration history is not automatically adopted; `prisma migrate deploy` reports P3005 and requires a deliberate baseline. Do not reset or baseline a valuable database without verifying its schema, migration history, and backup.
 - **Invoice workspace constraint**: the migration rolls back its DDL if existing invoices mismatch their clients' workspaces. Correct any offending data and explicitly resolve a recorded failed migration before retrying; do not modify an existing database without approval.
+- **Auth sessions**: JWTs must reference a persisted, unexpired, unrevoked `AuthSession`; logout revokes only that session. Registration and workspace provisioning must create the initial subscription in the same transaction as the workspace.
+- **API validation**: route input schemas should use Zod, with validation failures flowing through the shared 400-response handler. Keep values within database-supported bounds and validate invoice currencies as supported ISO 4217 codes.
 
 ## Git/workflow notes
 

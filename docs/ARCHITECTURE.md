@@ -59,7 +59,8 @@ PostgreSQL
 
 ### Core entities
 
-- **User**: email, name, passwordHash, owns one or more workspaces, has notifications.
+- **User**: email, name, passwordHash, owns one or more workspaces, has notifications and authentication sessions.
+- **AuthSession**: JWT session ID, owning user, expiry, and optional revocation timestamp; logout revokes only the presented session.
 - **Workspace**: owned by one user; has billing customer, subscription, clients, and invoices.
 - **Plan**: key (`FREE/PRO/BUSINESS`), price, invoiceLimit, feature JSON.
 - **BillingCustomer**: maps workspace to Stripe customer ID.
@@ -83,11 +84,12 @@ PostgreSQL
 
 1. User registers via `/api/auth/register` or logs in via `/api/auth/login`.
 2. Registration and login are rate-limited per client IP using PostgreSQL-backed fixed-window buckets (5 registrations/hour; 10 login attempts/15 minutes).
-3. Backend validates input, hashes/verifies password with bcryptjs.
-4. Registration creates the user's first workspace and its FREE subscription. Login returns a workspace choice when the owner has multiple workspaces; the user must select one before a session is issued.
-5. The selected workspace is checked against the signed-in user's owned workspaces before a JWT is signed and set as an httpOnly cookie.
-6. Workspace switches and workspace creation issue a new session only after checking ownership; workspace-scoped endpoints use that verified workspace claim.
-7. Frontend `AuthContext` loads the active workspace and the owner's workspace list from `/api/auth/me`.
+3. Backend validates input with Zod, hashes/verifies password with bcryptjs, and maps Zod failures to structured 400 responses.
+4. Registration creates the user, first workspace, FREE subscription, and persisted session in one transaction. Workspace creation likewise provisions the workspace and FREE subscription atomically.
+5. Login returns a workspace choice when the owner has multiple workspaces; the user must select one before a session is issued.
+6. The selected workspace is checked against the signed-in user's owned workspaces before a session-backed JWT is signed and set as an httpOnly cookie. Authenticated requests reject missing, expired, or revoked sessions.
+7. Workspace switches and workspace creation issue a new session only after checking ownership; workspace-scoped endpoints use that verified workspace claim.
+8. Frontend `AuthContext` loads the active workspace and the owner's workspace list from `/api/auth/me`.
 
 ### Dashboard summary
 
@@ -138,6 +140,7 @@ PostgreSQL
 - `POST /api/auth/login` (returns a workspace choice if the owner has multiple)
 - `POST /api/auth/logout`
 - `GET /api/auth/me`
+- Logout revokes the current server-side session; other sessions for the same user remain valid.
 
 ### Workspaces
 - `GET /api/workspaces` (owned workspaces)

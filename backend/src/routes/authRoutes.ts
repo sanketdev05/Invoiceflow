@@ -2,60 +2,84 @@
 import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
-import { clearAuthCookie, hashPassword, setAuthCookie, signAuthToken, verifyPassword } from "../utils/auth.js";
+import {
+  type AuthTokenPayload,
+  clearAuthCookie,
+  createAuthSessionRecord,
+  hashPassword,
+  revokeAuthSession,
+  setAuthCookie,
+  signAuthToken,
+  verifyAuthToken,
+  verifyPassword
+} from "../utils/auth.js";
 import { requireAuth, AuthedRequest } from "../middleware/auth.js";
 import { createRateLimit } from "../middleware/rateLimit.js";
 import { ensureWorkspaceSubscription } from "../services/subscriptionService.js";
+import { env } from "../config/env.js";
 
 const router = Router();
 const loginRateLimit = createRateLimit({ scope: "auth:login", limit: 10, windowMs: 15 * 60 * 1000 });
 const registrationRateLimit = createRateLimit({ scope: "auth:register", limit: 5, windowMs: 60 * 60 * 1000 });
+const passwordSchema = z.string()
+  .max(72)
+  .refine((password) => Buffer.byteLength(password, "utf8") <= 72, "Password must not exceed 72 UTF-8 bytes.");
 
 const registerSchema = z.object({
-  name: z.string().min(1),
-  email: z.string().email(),
-  password: z.string().min(8),
-  workspaceName: z.string().min(1).optional()
-});
+  name: z.string().trim().min(1).max(100),
+  email: z.string().trim().max(254).email().transform((email) => email.toLowerCase()),
+  password: passwordSchema.min(8),
+  workspaceName: z.string().trim().min(1).max(100).optional()
+}).strict();
 
 router.post("/register", registrationRateLimit, asyncHandler(async (req, res) => {
   const input = registerSchema.parse(req.body);
-  const existing = await prisma.user.findUnique({ where: { email: input.email.toLowerCase() } });
+  const existing = await prisma.user.findUnique({ where: { email: input.email } });
   if (existing) return res.status(409).json({ message: "Email already registered" });
 
   const passwordHash = await hashPassword(input.password);
-  const user = await prisma.user.create({
-    data: {
-      name: input.name,
-      email: input.email.toLowerCase(),
-      passwordHash,
-      workspaces: {
-        create: {
-          name: input.workspaceName || `${input.name}'s Workspace`
+  const provisioned = await prisma.$transaction(async (transaction) => {
+    const user = await transaction.user.create({
+      data: {
+        name: input.name,
+        email: input.email,
+        passwordHash,
+        workspaces: {
+          create: {
+            name: input.workspaceName || `${input.name}'s Workspace`
+          }
         }
-      }
-    },
-    include: { workspaces: true }
+      },
+      include: { workspaces: true }
+    });
+
+    const workspace = user.workspaces[0];
+    if (!workspace) throw new Error("Workspace creation failed");
+    await ensureWorkspaceSubscription(workspace.id, transaction);
+    const session = await createAuthSessionRecord(user.id, transaction);
+    return { user, workspace, sessionId: session.sessionId };
   });
 
-  const workspace = user.workspaces[0];
-  if (!workspace) throw new Error("Workspace creation failed");
-  await ensureWorkspaceSubscription(workspace.id);
-
-  const token = signAuthToken({ userId: user.id, workspaceId: workspace.id, email: user.email });
+  const { user, workspace } = provisioned;
+  const token = signAuthToken({
+    userId: user.id,
+    workspaceId: workspace.id,
+    email: user.email,
+    sessionId: provisioned.sessionId
+  });
   setAuthCookie(res, token);
   return res.status(201).json({ user: { id: user.id, name: user.name, email: user.email }, workspace, workspaces: user.workspaces });
 }));
 
 const loginSchema = z.object({
-  email: z.string().email(),
-  password: z.string().min(1),
-  workspaceId: z.string().min(1).optional()
-});
+  email: z.string().trim().max(254).email().transform((email) => email.toLowerCase()),
+  password: passwordSchema.min(1),
+  workspaceId: z.string().trim().min(1).max(64).optional()
+}).strict();
 
 router.post("/login", loginRateLimit, asyncHandler(async (req, res) => {
   const input = loginSchema.parse(req.body);
-  const user = await prisma.user.findUnique({ where: { email: input.email.toLowerCase() }, include: { workspaces: true } });
+  const user = await prisma.user.findUnique({ where: { email: input.email }, include: { workspaces: true } });
   if (!user || user.workspaces.length === 0) return res.status(401).json({ message: "Invalid credentials" });
   const ok = await verifyPassword(input.password, user.passwordHash);
   if (!ok) return res.status(401).json({ message: "Invalid credentials" });
@@ -73,8 +97,16 @@ router.post("/login", loginRateLimit, asyncHandler(async (req, res) => {
     : user.workspaces[0];
   if (!workspace) return res.status(403).json({ message: "Workspace is not available to this account" });
 
-  await ensureWorkspaceSubscription(workspace.id);
-  const token = signAuthToken({ userId: user.id, workspaceId: workspace.id, email: user.email });
+  const session = await prisma.$transaction(async (transaction) => {
+    await ensureWorkspaceSubscription(workspace.id, transaction);
+    return createAuthSessionRecord(user.id, transaction);
+  });
+  const token = signAuthToken({
+    userId: user.id,
+    workspaceId: workspace.id,
+    email: user.email,
+    sessionId: session.sessionId
+  });
   setAuthCookie(res, token);
   return res.json({
     user: { id: user.id, name: user.name, email: user.email },
@@ -83,10 +115,20 @@ router.post("/login", loginRateLimit, asyncHandler(async (req, res) => {
   });
 }));
 
-router.post("/logout", (_req, res) => {
+router.post("/logout", asyncHandler(async (req, res) => {
+  const token = req.cookies?.[env.cookieName];
+  if (token) {
+    let claims: AuthTokenPayload | undefined;
+    try {
+      claims = verifyAuthToken(token);
+    } catch {
+      claims = undefined;
+    }
+    if (claims) await revokeAuthSession(claims.sessionId, claims.userId);
+  }
   clearAuthCookie(res);
-  res.json({ ok: true });
-});
+  return res.json({ ok: true });
+}));
 
 router.get("/me", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
   const user = await prisma.user.findUnique({

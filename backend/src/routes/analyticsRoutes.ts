@@ -4,10 +4,12 @@ import { asyncHandler } from "../utils/asyncHandler.js";
 import { requireAuth, AuthedRequest } from "../middleware/auth.js";
 import { requireFeature } from "../middleware/requireFeature.js";
 import { getWorkspaceEntitlements } from "../services/entitlementService.js";
+import { currencyCodeSchema } from "../utils/validation.js";
 
 const router = Router();
 
 router.get("/summary", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
+  const requestedCurrency = currencyCodeSchema.optional().parse(req.query.currency)?.toLowerCase();
   const entitlements = await getWorkspaceEntitlements(req.auth!.workspaceId);
   if (!entitlements.features.analytics) {
     return res.status(403).json({ message: "Analytics is available on Pro and Business plans.", planKey: entitlements.planKey, locked: true });
@@ -15,7 +17,6 @@ router.get("/summary", requireAuth, asyncHandler(async (req: AuthedRequest, res)
 
   const invoices = await prisma.invoice.findMany({ where: { workspaceId: req.auth!.workspaceId } });
   const currencies = Array.from(new Set(invoices.map((invoice) => invoice.currency.toLowerCase()))).sort();
-  const requestedCurrency = typeof req.query.currency === "string" ? req.query.currency.trim().toLowerCase() : undefined;
   if (requestedCurrency && !currencies.includes(requestedCurrency)) {
     return res.status(400).json({ message: "Currency is not available in this workspace" });
   }

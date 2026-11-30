@@ -24,7 +24,7 @@ It is intentionally an MVP: some capabilities are implemented as stubs or simpli
 | Language          | TypeScript 7                               | Backend uses `NodeNext`; frontend uses `Bundler` resolution   |
 | ORM/DB            | Prisma 7 + PostgreSQL                      | Driver adapter via `@prisma/adapter-pg` + `pg`                |
 | Validation        | Zod 4                                      | Used in route input schemas                                   |
-| Auth              | JWT in httpOnly cookie + bcryptjs          | Each user owns one or more workspaces                         |
+| Auth              | JWT in httpOnly cookie + bcryptjs          | Persisted per-session revocation; each user owns one or more workspaces |
 | Frontend          | React 19 + Vite 8                          | React Router 7                                                |
 | Styling           | Plain CSS                                  | Responsive custom CSS in `frontend/src/styles/app.css`        |
 
@@ -32,7 +32,7 @@ It is intentionally an MVP: some capabilities are implemented as stubs or simpli
 
 ### Implemented
 
-- **Auth**: register, login, logout, `/me` session endpoint.
+- **Auth**: register, login, logout, `/me` session endpoint; each JWT is backed by an expiring server-side session that logout revokes individually.
 - **Workspace model**: one user owns multiple private workspaces; login asks the owner to choose when there is more than one.
 - **Plans**: FREE ($0, 5 invoices), PRO ($15/mo), BUSINESS ($49/mo), seeded by Prisma seed.
 - **Billing lifecycle (Stripe)**: hosted checkout, signed webhooks, immediate cancellation, billing-portal payment-method management, and idempotent webhook processing.
@@ -43,6 +43,7 @@ It is intentionally an MVP: some capabilities are implemented as stubs or simpli
 - **Dashboard**: all-plan operational metrics, a currency-scoped 12-month paid-revenue chart, recent invoices, and first-run guidance.
 - **Currency handling**: Dashboard and gated Analytics totals are scoped to one selected currency; the app does not convert or sum different currencies together.
 - **Clients/Invoices**: create/list with due dates; due dates can be edited on unpaid invoices. Owners can record that a sent or overdue invoice was paid (this does not collect money). Invoice PDFs download directly and can be attached to a Resend email after recipient confirmation.
+- **Input validation**: Zod request failures return structured 400 responses; invoice amount bounds match PostgreSQL `Int`, and invoice currencies are validated against supported ISO 4217 codes.
 - **Analytics**: currency-scoped financial summary and Business-plan invoice counts by status shown as a chart and table; CSV export gated by analytics feature.
 
 ### Stubbed / simplified

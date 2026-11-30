@@ -53,6 +53,18 @@ model User {
   updatedAt     DateTime       @updatedAt
   workspaces    Workspace[]
   notifications Notification[]
+  authSessions  AuthSession[]
+}
+
+model AuthSession {
+  id        String   @id
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime @default(now())
+
+  @@index([userId, expiresAt])
 }
 
 model Workspace {

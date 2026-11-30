@@ -145,3 +145,14 @@ The user approved replacing mock billing with Stripe and selected these lifecycl
 - A payment failure removes paid entitlements immediately while the subscription is `PAST_DUE`; after the existing seven-day grace period, the backend cancels the Stripe subscription before local downgrade.
 - Stripe Checkout, signed webhook verification, and the optional Billing Portal replace all mock checkout routes and UI. Portal cancellation and plan changes must remain disabled so cancellation follows the approved immediate policy.
 - Production requires all Stripe settings and a live `sk_live_` key. No live Stripe transaction or database migration was run during implementation.
+
+## API correctness and session revocation
+
+The user requested shared client-error handling for invalid inputs, transactional workspace provisioning, and server-side session revocation. The user selected **per-session revocation**: logout revokes only the current session, not every session owned by the user.
+
+- Persist a random session ID with its user and seven-day expiry; JWT auth middleware checks that the session exists, belongs to the token user, and is neither expired nor revoked.
+- Existing JWT cookies without a session ID are rejected after deploying the new migration and code; users must authenticate again.
+- Registration provisions the user, initial workspace, Free subscription, and session in one transaction. Workspace creation provisions its workspace, Free subscription, and session transactionally.
+- Zod errors return structured HTTP 400 responses. Schemas trim and bound user-controlled values, enforce Prisma `Int` limits for invoice amounts, and validate invoice currencies against supported ISO 4217 codes.
+- Prisma unique conflicts return 409 and missing-record errors return 404 from the shared error handler.
+- An additive `AuthSession` migration is included. It has not been applied to any database in this implementation.

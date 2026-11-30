@@ -6,7 +6,7 @@ This document captures known gaps, constraints, and recommended next steps for I
 
 ### What is solid for MVP
 
-- Auth flow with httpOnly cookie JWT
+- Auth flow with httpOnly cookie JWT and per-session server-side revocation
 - Workspace-scoped basic data model
 - Prisma schema and seeded plans
 - Stripe-hosted subscription checkout and signed webhook lifecycle
@@ -54,7 +54,7 @@ This document captures known gaps, constraints, and recommended next steps for I
 | Invoice limit | Uses total invoice count, not billing period | Incorrect enforcement over time | Add billing-period metering table/window based on subscription period |
 | Invoice delivery | Attempts and provider IDs are persisted; ambiguous outcomes past Resend's idempotency window need manual reconciliation, and delivery/bounce events are not tracked | Uncertain sends require operator follow-up; bounces may go unnoticed | Add provider delivery webhooks and a supported reconciliation workflow |
 | Invoice template | Uses current workspace/client/invoice fields only | Cannot show issuer address, logo, tax, or payment instructions | Add invoice/business profile fields before expanding the PDF template |
-| Auth/security | No CSRF token/account lockout or full production hardening; auth rate limits are IP-based and fixed-window | Abuse/security gaps, including distributed attacks and shared-NAT effects | Add CSRF strategy as needed, audit logging, password reset flows, and deployment-specific trusted-proxy configuration |
+| Auth/security | No CSRF token/account lockout or full production hardening; auth rate limits are IP-based and fixed-window | Abuse/security gaps, including distributed attacks and shared-NAT effects | Add CSRF strategy as needed, audit logging, password reset flows, session-management UI, and deployment-specific trusted-proxy configuration |
 | Observability | Console logs only | Hard to debug production | Add structured logging, request IDs, error tracking, metrics |
 | Tests | Focused PostgreSQL integration coverage exists for workspace integrity and dashboard isolation | Billing lifecycle and most UI flows remain untested | Add integration/E2E tests for billing lifecycle and entitlements |
 | Webhook processing | Minimal processing error handling | Failed events may need replay strategy | Persist processing errors/retries/dead-letter workflow |

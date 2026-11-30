@@ -3,11 +3,13 @@ import { prisma } from "../lib/prisma.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { requireAuth, AuthedRequest } from "../middleware/auth.js";
 import { getWorkspaceEntitlements } from "../services/entitlementService.js";
+import { currencyCodeSchema } from "../utils/validation.js";
 
 const router = Router();
 
 router.get("/", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
   const workspaceId = req.auth!.workspaceId;
+  const requestedCurrency = currencyCodeSchema.optional().parse(req.query.currency)?.toLowerCase();
   const now = new Date();
   const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
   const nextMonthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
@@ -19,9 +21,6 @@ router.get("/", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
     orderBy: { currency: "asc" }
   });
   const currencies = currencyRows.map(({ currency }) => currency.toLowerCase());
-  const requestedCurrency = typeof req.query.currency === "string"
-    ? req.query.currency.trim().toLowerCase()
-    : undefined;
   if (requestedCurrency && !currencies.includes(requestedCurrency)) {
     return res.status(400).json({ message: "Currency is not available in this workspace" });
   }
