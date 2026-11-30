@@ -1,7 +1,9 @@
-﻿import { BillingProvider, NotificationType, Prisma, SubscriptionStatus } from "@prisma/client";
+import { randomUUID } from "node:crypto";
+import { BillingProvider, NotificationType, Prisma, SubscriptionStatus } from "@prisma/client";
 import { prisma } from "../lib/prisma.js";
 import { env } from "../config/env.js";
-import { getBillingProvider, getMockBillingProvider, NormalizedBillingEvent } from "../billing/index.js";
+import { getBillingProvider, NormalizedBillingEvent } from "../billing/index.js";
+import { CheckoutSessionResult } from "../billing/types.js";
 import { createNotification } from "./notificationService.js";
 
 export async function ensureWorkspaceSubscription(workspaceId: string) {
@@ -16,44 +18,187 @@ export async function ensureWorkspaceSubscription(workspaceId: string) {
       workspaceId,
       planId: freePlan.id,
       status: SubscriptionStatus.ACTIVE,
-      provider: BillingProvider.MOCK
+      provider: BillingProvider.STRIPE
     }
   });
 }
 
-export async function createCheckout(workspaceId: string, userId: string, email: string, planKey: "PRO" | "BUSINESS") {
+export class BillingActionConflictError extends Error {
+  readonly statusCode = 409;
+}
+
+async function reserveCheckoutAttempt(workspaceId: string, planId: string) {
+  while (true) {
+    const reservation = await prisma.$transaction(async (transaction) => {
+      const current = await transaction.subscription.findUnique({ where: { workspaceId } });
+      if (!current) throw new Error("Workspace subscription was not created.");
+      if (
+        current.status === SubscriptionStatus.ACTIVE
+        || current.status === SubscriptionStatus.TRIALING
+        || current.status === SubscriptionStatus.PAST_DUE
+      ) {
+        throw new BillingActionConflictError("Cancel your current subscription before starting another paid plan.");
+      }
+      if (current.status === SubscriptionStatus.INCOMPLETE && current.planId !== planId) {
+        throw new BillingActionConflictError("Finish or wait for the pending checkout before choosing another plan.");
+      }
+      if (current.status === SubscriptionStatus.INCOMPLETE && current.providerCheckoutId) {
+        const attemptId = current.checkoutAttemptId ?? randomUUID();
+        if (!current.checkoutAttemptId) {
+          const claimed = await transaction.subscription.updateMany({
+            where: {
+              workspaceId,
+              status: SubscriptionStatus.INCOMPLETE,
+              providerCheckoutId: current.providerCheckoutId,
+              checkoutAttemptId: null
+            },
+            data: { checkoutAttemptId: attemptId }
+          });
+          if (!claimed.count) return null;
+        }
+        return {
+          attemptId,
+          checkoutId: current.providerCheckoutId
+        };
+      }
+
+      const attemptId = current.status === SubscriptionStatus.INCOMPLETE && current.checkoutAttemptId
+        ? current.checkoutAttemptId
+        : randomUUID();
+      const claimed = await transaction.subscription.updateMany({
+        where: {
+          workspaceId,
+          status: current.status,
+          planId: current.planId,
+          providerCheckoutId: current.providerCheckoutId,
+          checkoutAttemptId: current.checkoutAttemptId
+        },
+        data: {
+          provider: BillingProvider.STRIPE,
+          providerCheckoutId: null,
+          providerSubscriptionId: null,
+          checkoutAttemptId: attemptId,
+          planId,
+          status: SubscriptionStatus.INCOMPLETE,
+          currentPeriodStart: null,
+          currentPeriodEnd: null,
+          gracePeriodEndsAt: null,
+          canceledAt: null,
+          cancelAtPeriodEnd: false,
+          lastPaymentError: null,
+          lastProviderEventAt: null
+        }
+      });
+      if (!claimed.count) return null;
+      return { attemptId, checkoutId: null };
+    });
+
+    if (!reservation) continue;
+    if (!reservation.checkoutId) {
+      if (!reservation.attemptId) throw new Error("Checkout attempt could not be reserved.");
+      return { attemptId: reservation.attemptId, checkout: null };
+    }
+
+    const provider = getBillingProvider();
+    const existing = await provider.retrieveCheckoutSession(reservation.checkoutId);
+    if (existing.status === "open" && existing.checkout) {
+      return { attemptId: reservation.attemptId, checkout: existing.checkout };
+    }
+    if (existing.status === "complete") {
+      throw new BillingActionConflictError("Checkout has completed; wait for Stripe to confirm the subscription.");
+    }
+
+    const attemptId = randomUUID();
+    const rotated = await prisma.subscription.updateMany({
+      where: {
+        workspaceId,
+        status: SubscriptionStatus.INCOMPLETE,
+        providerCheckoutId: reservation.checkoutId,
+        checkoutAttemptId: reservation.attemptId
+      },
+      data: {
+        providerCheckoutId: null,
+        providerSubscriptionId: null,
+        checkoutAttemptId: attemptId
+      }
+    });
+    if (rotated.count) return { attemptId, checkout: null };
+  }
+}
+
+async function persistCheckoutResult(
+  workspaceId: string,
+  planId: string,
+  attemptId: string,
+  session: CheckoutSessionResult
+) {
+  await prisma.$transaction(async (transaction) => {
+    const current = await transaction.subscription.findUnique({ where: { workspaceId } });
+    if (!current) throw new Error("Workspace subscription was not created.");
+    if (current.checkoutAttemptId !== attemptId) {
+      throw new BillingActionConflictError("Checkout was replaced before it could be saved.");
+    }
+
+    await transaction.billingCustomer.upsert({
+      where: { workspaceId },
+      update: { provider: session.provider, providerCustomerId: session.customerId },
+      create: { workspaceId, provider: session.provider, providerCustomerId: session.customerId }
+    });
+    await transaction.subscription.update({
+      where: { workspaceId },
+      data: {
+        provider: session.provider,
+        providerCheckoutId: session.checkoutId,
+        providerSubscriptionId: session.subscriptionId ?? current.providerSubscriptionId,
+        planId,
+        checkoutAttemptId: attemptId
+      }
+    });
+  });
+}
+
+export async function createCheckout(workspaceId: string, email: string, planKey: "PRO" | "BUSINESS") {
   const plan = await prisma.plan.findUnique({ where: { key: planKey } });
   if (!plan) throw new Error("Plan not found");
+  await ensureWorkspaceSubscription(workspaceId);
+  const reservation = await reserveCheckoutAttempt(workspaceId, plan.id);
+  if (reservation.checkout) {
+    await persistCheckoutResult(workspaceId, plan.id, reservation.attemptId, reservation.checkout);
+    return reservation.checkout;
+  }
 
+  const customer = await prisma.billingCustomer.findUnique({ where: { workspaceId } });
   const provider = getBillingProvider();
   const session = await provider.createCheckoutSession({
     workspaceId,
-    userId,
     email,
     planKey,
+    idempotencyKey: `invoiceflow-checkout-${reservation.attemptId}`,
+    expectedPriceCents: plan.priceCents,
+    currency: plan.currency,
+    interval: plan.interval,
+    ...(customer?.provider === BillingProvider.STRIPE ? { customerId: customer.providerCustomerId } : {}),
     successUrl: `${env.clientUrl}/billing?checkout=success`,
     cancelUrl: `${env.clientUrl}/billing?checkout=cancel`
   });
 
-  await prisma.billingCustomer.upsert({
-    where: { workspaceId },
-    update: { provider: session.provider, providerCustomerId: session.customerId },
-    create: { workspaceId, provider: session.provider, providerCustomerId: session.customerId }
-  });
-
-  await ensureWorkspaceSubscription(workspaceId);
-  await prisma.subscription.update({
-    where: { workspaceId },
-    data: {
-      provider: session.provider,
-      providerCheckoutId: session.checkoutId,
-      providerSubscriptionId: session.subscriptionId,
-      planId: plan.id,
-      status: SubscriptionStatus.INCOMPLETE
-    }
-  });
+  await persistCheckoutResult(workspaceId, plan.id, reservation.attemptId, session);
 
   return session;
+}
+
+export async function createBillingPortalSession(workspaceId: string) {
+  if (!env.stripeBillingPortalConfigurationId) {
+    throw new BillingActionConflictError("Stripe Billing Portal is not configured.");
+  }
+  const customer = await prisma.billingCustomer.findUnique({ where: { workspaceId } });
+  if (!customer || customer.provider !== BillingProvider.STRIPE) {
+    throw new BillingActionConflictError("No Stripe billing account is available for this workspace.");
+  }
+  return getBillingProvider().createBillingPortalSession(
+    customer.providerCustomerId,
+    `${env.clientUrl}/billing`
+  );
 }
 
 export async function recordWebhookEvent(provider: BillingProvider, event: NormalizedBillingEvent) {
@@ -74,59 +219,284 @@ export async function recordWebhookEvent(provider: BillingProvider, event: Norma
   return { duplicate: false, event: record };
 }
 
+export class InvalidWebhookEventError extends Error {}
+export class WebhookRecordsNotReadyError extends Error {}
+
+interface StoredBillingCustomer {
+  provider: BillingProvider;
+  providerCustomerId: string;
+  workspaceId: string;
+}
+
+interface StoredSubscription {
+  provider: BillingProvider;
+  providerSubscriptionId: string | null;
+  providerCheckoutId: string | null;
+  workspaceId: string;
+  status: SubscriptionStatus;
+  lastProviderEventAt: Date | null;
+  plan: { key: string };
+}
+
+export function assertWebhookIdentity(
+  provider: BillingProvider,
+  event: NormalizedBillingEvent,
+  customer: StoredBillingCustomer | null,
+  subscription: StoredSubscription | null
+) {
+  const { customerId, subscriptionId, workspaceId, planKey, checkoutId } = event.data;
+  if (
+    event.provider !== provider
+    || !customerId
+    || !subscriptionId
+    || !workspaceId
+    || !planKey
+  ) {
+    throw new InvalidWebhookEventError("Webhook event is missing valid billing identity.");
+  }
+  if (!customer || !subscription) {
+    throw new WebhookRecordsNotReadyError("Webhook billing records are not available yet.");
+  }
+
+  const staleCancellationFollowUp = subscription.status === SubscriptionStatus.CANCELED
+    && subscription.lastProviderEventAt !== null
+    && new Date(event.createdAt) <= subscription.lastProviderEventAt;
+  const planMismatch = subscription.plan.key !== planKey
+    && event.type !== "customer.subscription.deleted"
+    && !staleCancellationFollowUp;
+  if (
+    customer.provider !== provider
+    || customer.providerCustomerId !== customerId
+    || subscription.provider !== provider
+    || (event.type === "checkout.session.completed"
+      ? subscription.providerSubscriptionId !== null && subscription.providerSubscriptionId !== subscriptionId
+      : subscription.providerSubscriptionId !== subscriptionId)
+    || customer.workspaceId !== workspaceId
+    || subscription.workspaceId !== workspaceId
+    || planMismatch
+    || (event.type === "checkout.session.completed" && subscription.providerCheckoutId !== checkoutId)
+  ) {
+    throw new InvalidWebhookEventError("Webhook billing identity does not match stored records.");
+  }
+}
+
+async function validateStoredWebhookIdentity(provider: BillingProvider, event: NormalizedBillingEvent) {
+  const { customerId, subscriptionId, workspaceId } = event.data;
+  if (!customerId || !subscriptionId || !workspaceId) {
+    throw new InvalidWebhookEventError("Webhook event is missing valid billing identity.");
+  }
+  const [customer, subscription] = await Promise.all([
+    prisma.billingCustomer.findUnique({
+      where: {
+        provider_providerCustomerId: {
+          provider,
+          providerCustomerId: customerId
+        }
+      }
+    }),
+    event.type === "checkout.session.completed"
+      ? prisma.subscription.findUnique({ where: { workspaceId }, include: { plan: true } })
+      : prisma.subscription.findUnique({
+        where: { providerSubscriptionId: subscriptionId },
+        include: { plan: true }
+      })
+  ]);
+  assertWebhookIdentity(provider, event, customer, subscription);
+}
+
 async function getWorkspaceOwner(workspaceId: string) {
   const workspace = await prisma.workspace.findUnique({ where: { id: workspaceId }, include: { owner: true } });
   if (!workspace) throw new Error(`Workspace not found: ${workspaceId}`);
   return workspace.owner;
 }
 
+async function downgradeToFree(
+  workspaceId: string,
+  providerSubscriptionId: string,
+  eventAt: Date,
+  message: string,
+  metadata: Prisma.InputJsonValue
+) {
+  const freePlan = await prisma.plan.findUnique({ where: { key: "FREE" } });
+  if (!freePlan) throw new Error("FREE plan not seeded");
+
+  const updated = await prisma.subscription.updateMany({
+    where: {
+      workspaceId,
+      provider: BillingProvider.STRIPE,
+      providerSubscriptionId,
+      status: { not: SubscriptionStatus.CANCELED }
+    },
+    data: {
+      planId: freePlan.id,
+      status: SubscriptionStatus.CANCELED,
+      canceledAt: eventAt,
+      gracePeriodEndsAt: null,
+      cancelAtPeriodEnd: false,
+      lastProviderEventAt: eventAt
+    }
+  });
+
+  if (updated.count) {
+    const owner = await getWorkspaceOwner(workspaceId);
+    await createNotification({
+      userId: owner.id,
+      type: NotificationType.SUBSCRIPTION_CANCELED,
+      title: "Subscription canceled",
+      message,
+      metadata
+    });
+  }
+  return updated.count > 0;
+}
+
+export async function cancelWorkspaceSubscription(workspaceId: string) {
+  const subscription = await prisma.subscription.findUnique({
+    where: { workspaceId },
+    include: { plan: true }
+  });
+  if (!subscription || subscription.plan.key === "FREE" || subscription.status === SubscriptionStatus.CANCELED) {
+    return { canceled: false };
+  }
+  if (subscription.provider !== BillingProvider.STRIPE || !subscription.providerSubscriptionId) {
+    throw new BillingActionConflictError("There is no active Stripe subscription to cancel.");
+  }
+
+  await getBillingProvider().cancelSubscription(subscription.providerSubscriptionId);
+  const canceledAt = new Date();
+  const changed = await downgradeToFree(
+    workspaceId,
+    subscription.providerSubscriptionId,
+    canceledAt,
+    "Your paid subscription was canceled. Your account has been moved to the Free plan.",
+    { source: "customer_request", subscriptionId: subscription.id }
+  );
+  return { canceled: changed };
+}
+
+export async function cancelPastDueSubscription(
+  workspaceId: string,
+  subscriptionId: string,
+  providerSubscriptionId: string | null
+) {
+  if (!providerSubscriptionId) {
+    throw new Error(`Past-due Stripe subscription ${subscriptionId} has no provider subscription ID.`);
+  }
+  await getBillingProvider().cancelSubscription(providerSubscriptionId);
+  return downgradeToFree(
+    workspaceId,
+    providerSubscriptionId,
+    new Date(),
+    "Your grace period ended and the subscription was canceled. Your account is now on the Free plan.",
+    { source: "grace_period_expired", subscriptionId }
+  );
+}
+
 export async function processNormalizedEvent(provider: BillingProvider, event: NormalizedBillingEvent) {
+  const existing = await prisma.webhookEvent.findUnique({
+    where: { provider_externalId: { provider, externalId: event.id } }
+  });
+  if (existing?.processedAt) return { status: "duplicate" as const };
+
+  await validateStoredWebhookIdentity(provider, event);
   const { duplicate } = await recordWebhookEvent(provider, event);
   if (duplicate) return { status: "duplicate" as const };
 
   const workspaceId = event.data.workspaceId;
-  if (!workspaceId) throw new Error("Webhook event missing workspaceId");
+  const subscriptionId = event.data.subscriptionId;
+  if (!workspaceId || !subscriptionId) throw new Error("Webhook event missing billing identity");
+
+  const eventAt = new Date(event.createdAt);
+  const current = await prisma.subscription.findUnique({ where: { workspaceId }, include: { plan: true } });
+  if (!current) throw new WebhookRecordsNotReadyError("Workspace subscription is not available yet.");
+  if (current.lastProviderEventAt && eventAt < current.lastProviderEventAt) {
+    await prisma.webhookEvent.update({
+      where: { provider_externalId: { provider, externalId: event.id } },
+      data: { processedAt: new Date(), processingError: null }
+    });
+    return { status: "processed" as const };
+  }
 
   const owner = await getWorkspaceOwner(workspaceId);
-  const planKey = event.data.planKey ?? "FREE";
+  const planKey = event.data.planKey;
+  if (!planKey) throw new InvalidWebhookEventError("Webhook event is missing a plan.");
   const plan = await prisma.plan.findUnique({ where: { key: planKey } });
   if (!plan) throw new Error(`Plan not found: ${planKey}`);
+  const eventStatus = event.data.status;
 
-  await ensureWorkspaceSubscription(workspaceId);
-
-  if (event.type === "checkout.session.completed" || (event.type === "customer.subscription.updated" && event.data.status === SubscriptionStatus.ACTIVE)) {
-    await prisma.subscription.update({
-      where: { workspaceId },
-      data: {
-        planId: plan.id,
-        status: SubscriptionStatus.ACTIVE,
-        provider,
-        providerSubscriptionId: event.data.subscriptionId,
-        providerCheckoutId: event.data.checkoutId,
-        currentPeriodEnd: event.data.currentPeriodEnd ? new Date(event.data.currentPeriodEnd) : undefined,
-        gracePeriodEndsAt: null,
-        canceledAt: null,
-        cancelAtPeriodEnd: false,
-        lastPaymentError: null
+  if (
+    event.type === "checkout.session.completed"
+    || event.type === "customer.subscription.updated"
+  ) {
+    if (!eventStatus) throw new InvalidWebhookEventError("Subscription event is missing a status.");
+    if (
+      eventStatus === SubscriptionStatus.ACTIVE
+      || eventStatus === SubscriptionStatus.TRIALING
+      || eventStatus === SubscriptionStatus.INCOMPLETE
+    ) {
+      const shouldNotify = eventStatus !== SubscriptionStatus.INCOMPLETE
+        && (current.status !== eventStatus || current.planId !== plan.id);
+      await prisma.subscription.update({
+        where: { workspaceId },
+        data: {
+          planId: plan.id,
+          status: eventStatus,
+          provider,
+          providerSubscriptionId: subscriptionId,
+          ...(event.data.checkoutId ? { providerCheckoutId: event.data.checkoutId } : {}),
+          currentPeriodStart: event.data.currentPeriodStart ? new Date(event.data.currentPeriodStart) : undefined,
+          currentPeriodEnd: event.data.currentPeriodEnd ? new Date(event.data.currentPeriodEnd) : undefined,
+          gracePeriodEndsAt: null,
+          canceledAt: null,
+          cancelAtPeriodEnd: event.data.cancelAtPeriodEnd ?? false,
+          lastPaymentError: null,
+          lastProviderEventAt: eventAt
+        }
+      });
+      if (shouldNotify) {
+        await createNotification({
+          userId: owner.id,
+          type: NotificationType.SUBSCRIPTION_ACTIVE,
+          title: "Subscription active",
+          message: `Your ${plan.name} plan is active.`,
+          metadata: { eventType: event.type, planKey: plan.key }
+        });
       }
-    });
-    await createNotification({
-      userId: owner.id,
-      type: NotificationType.SUBSCRIPTION_ACTIVE,
-      title: "Subscription active",
-      message: `Your ${plan.name} plan is active.`,
-      metadata: { eventType: event.type, planKey: plan.key }
-    });
+    } else if (eventStatus === SubscriptionStatus.PAST_DUE) {
+      const gracePeriodEndsAt = current.status === SubscriptionStatus.PAST_DUE && current.gracePeriodEndsAt
+        ? current.gracePeriodEndsAt
+        : new Date(Date.now() + env.gracePeriodDays * 24 * 60 * 60 * 1000);
+      await prisma.subscription.update({
+        where: { workspaceId },
+        data: {
+          status: SubscriptionStatus.PAST_DUE,
+          gracePeriodEndsAt,
+          lastPaymentError: event.data.paymentError ?? current.lastPaymentError,
+          lastProviderEventAt: eventAt
+        }
+      });
+    } else if (eventStatus === SubscriptionStatus.CANCELED) {
+      await downgradeToFree(
+        workspaceId,
+        subscriptionId,
+        eventAt,
+        "Your paid subscription was canceled. Your account has been moved to the Free plan.",
+        { eventType: event.type }
+      );
+    }
   }
 
   if (event.type === "invoice.payment_failed") {
-    const gracePeriodEndsAt = event.data.gracePeriodEndsAt ? new Date(event.data.gracePeriodEndsAt) : new Date(Date.now() + env.gracePeriodDays * 24 * 60 * 60 * 1000);
+    const gracePeriodEndsAt = current.status === SubscriptionStatus.PAST_DUE && current.gracePeriodEndsAt
+      ? current.gracePeriodEndsAt
+      : new Date(Date.now() + env.gracePeriodDays * 24 * 60 * 60 * 1000);
     await prisma.subscription.update({
       where: { workspaceId },
       data: {
         status: SubscriptionStatus.PAST_DUE,
         gracePeriodEndsAt,
-        lastPaymentError: event.data.paymentError ?? "Payment failed"
+        lastPaymentError: event.data.paymentError ?? "Payment failed",
+        lastProviderEventAt: eventAt
       }
     });
     await createNotification({
@@ -143,26 +513,14 @@ export async function processNormalizedEvent(provider: BillingProvider, event: N
     });
   }
 
-  if (event.type === "customer.subscription.deleted" || event.data.status === SubscriptionStatus.CANCELED) {
-    const freePlan = await prisma.plan.findUnique({ where: { key: "FREE" } });
-    if (!freePlan) throw new Error("FREE plan not seeded");
-    await prisma.subscription.update({
-      where: { workspaceId },
-      data: {
-        planId: freePlan.id,
-        status: SubscriptionStatus.CANCELED,
-        canceledAt: new Date(),
-        gracePeriodEndsAt: null,
-        cancelAtPeriodEnd: false
-      }
-    });
-    await createNotification({
-      userId: owner.id,
-      type: NotificationType.SUBSCRIPTION_CANCELED,
-      title: "Subscription canceled",
-      message: "Your paid subscription was canceled. Your account has been moved to the Free plan.",
-      metadata: { eventType: event.type }
-    });
+  if (event.type === "customer.subscription.deleted") {
+    await downgradeToFree(
+      workspaceId,
+      subscriptionId,
+      eventAt,
+      "Your paid subscription was canceled. Your account has been moved to the Free plan.",
+      { eventType: event.type }
+    );
   }
 
   await prisma.webhookEvent.update({
@@ -171,70 +529,4 @@ export async function processNormalizedEvent(provider: BillingProvider, event: N
   });
 
   return { status: "processed" as const };
-}
-
-export async function deliverMockEvent(event: NormalizedBillingEvent) {
-  const rawBody = JSON.stringify(event);
-  const signature = (await import("../billing/MockBillingProvider.js")).signMockPayload(rawBody);
-  const response = await fetch(`http://localhost:${env.port}/api/webhooks/billing`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "stripe-signature": signature
-    },
-    body: rawBody
-  });
-  const text = await response.text();
-  if (!response.ok) {
-    throw new Error(`Mock webhook delivery failed: ${response.status} ${text}`);
-  }
-  return { ok: true, status: response.status, body: text };
-}
-
-export async function triggerMockCheckoutComplete(workspaceId: string) {
-  const sub = await prisma.subscription.findUnique({ where: { workspaceId }, include: { plan: true } });
-  if (!sub?.providerSubscriptionId) throw new Error("No mock subscription found for workspace");
-  const customer = await prisma.billingCustomer.findUnique({ where: { workspaceId } });
-  const mock = getMockBillingProvider();
-  const planKey = (sub.plan.key === "BUSINESS" ? "BUSINESS" : "PRO") as "PRO" | "BUSINESS";
-  const event = mock.createCheckoutCompletedEvent({
-    workspaceId,
-    planKey,
-    customerId: customer?.providerCustomerId ?? `mock_cus_${workspaceId}`,
-    subscriptionId: sub.providerSubscriptionId,
-    checkoutId: sub.providerCheckoutId ?? `mock_cs_${workspaceId}`
-  });
-  return deliverMockEvent(event);
-}
-
-export async function triggerMockPaymentFailure(workspaceId: string) {
-  const sub = await prisma.subscription.findUnique({ where: { workspaceId }, include: { plan: true } });
-  if (!sub?.providerSubscriptionId) throw new Error("No mock subscription found for workspace");
-  if (sub.plan.key === "FREE") throw new Error("Cannot fail payment for FREE plan");
-  const customer = await prisma.billingCustomer.findUnique({ where: { workspaceId } });
-  const mock = getMockBillingProvider();
-  const planKey = sub.plan.key as "PRO" | "BUSINESS";
-  const event = mock.createPaymentFailedEvent({
-    workspaceId,
-    planKey,
-    customerId: customer?.providerCustomerId ?? `mock_cus_${workspaceId}`,
-    subscriptionId: sub.providerSubscriptionId
-  });
-  return deliverMockEvent(event);
-}
-
-export async function triggerMockCancellation(workspaceId: string) {
-  const sub = await prisma.subscription.findUnique({ where: { workspaceId }, include: { plan: true } });
-  if (!sub?.providerSubscriptionId) throw new Error("No mock subscription found for workspace");
-  if (sub.plan.key === "FREE") throw new Error("Cannot cancel FREE plan");
-  const customer = await prisma.billingCustomer.findUnique({ where: { workspaceId } });
-  const mock = getMockBillingProvider();
-  const planKey = sub.plan.key as "PRO" | "BUSINESS";
-  const event = mock.createSubscriptionDeletedEvent({
-    workspaceId,
-    planKey,
-    customerId: customer?.providerCustomerId ?? `mock_cus_${workspaceId}`,
-    subscriptionId: sub.providerSubscriptionId
-  });
-  return deliverMockEvent(event);
 }

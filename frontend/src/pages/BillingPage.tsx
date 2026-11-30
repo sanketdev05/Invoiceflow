@@ -1,15 +1,14 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
 
 export default function BillingPage() {
   const [plans, setPlans] = useState<any[]>([]);
   const [sub, setSub] = useState<any>(null);
   const [entitlements, setEntitlements] = useState<any>(null);
+  const [billingPortalAvailable, setBillingPortalAvailable] = useState(false);
   const [notifications, setNotifications] = useState<any[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
-  const navigate = useNavigate();
 
   const load = async () => {
     try {
@@ -21,6 +20,7 @@ export default function BillingPage() {
       setPlans(p.plans || []);
       setSub(s.subscription);
       setEntitlements(s.entitlements);
+      setBillingPortalAvailable(Boolean(s.billingPortalAvailable));
       setNotifications(n.notifications || []);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load billing");
@@ -34,22 +34,27 @@ export default function BillingPage() {
     try {
       const res = await api<any>("/api/billing/checkout", { method: "POST", body: JSON.stringify({ planKey }) });
       const url = res.checkout?.url;
-      if (url) navigate(url.replace(window.location.origin, ""));
+      if (url) window.location.assign(url);
       else await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Checkout failed");
     } finally { setBusy(""); }
   };
 
-  const mockAction = async (path: string, label: string) => {
+  const billingAction = async (path: string, label: string) => {
     setBusy(label); setError("");
     try {
-      await api(path, { method: "POST" });
-      await load();
+      const result = await api<any>(path, { method: "POST" });
+      if (result.url) window.location.assign(result.url);
+      else await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Action failed");
     } finally { setBusy(""); }
   };
+
+  const paidSubscription = ["ACTIVE", "TRIALING", "PAST_DUE"].includes(sub?.status)
+    && sub?.plan?.key !== "FREE";
+  const pendingPlanKey = sub?.status === "INCOMPLETE" ? sub.plan?.key : null;
 
   return (
     <div className="stack">
@@ -57,7 +62,7 @@ export default function BillingPage() {
         <div className="row" style={{ justifyContent: "space-between" }}>
           <div>
             <h2 style={{ margin: 0 }}>Billing & Subscription</h2>
-            <div className="muted">Mock Stripe-like checkout and webhook lifecycle.</div>
+            <div className="muted">Secure checkout and subscription management powered by Stripe.</div>
           </div>
           <span className={`badge ${String(sub?.status || "").toLowerCase()}`}>{sub?.status ?? "..."}</span>
         </div>
@@ -65,15 +70,34 @@ export default function BillingPage() {
         <div className="notice">
           <strong>Current plan:</strong> {entitlements?.planKey ?? "..."} {sub?.gracePeriodEndsAt ? `| Grace period ends: ${new Date(sub.gracePeriodEndsAt).toLocaleString()}` : ""}
         </div>
-        <details className="demo-details">
-          <summary>Developer demo controls</summary>
-          <p className="muted">These controls simulate billing webhooks for development and testing.</p>
+        {(paidSubscription || sub?.providerSubscriptionId) && (
           <div className="row">
-            <button className="btn secondary" disabled={!!busy} onClick={() => void mockAction("/api/billing/mock/fail-payment", "fail")}>Simulate payment failure</button>
-            <button className="btn secondary" disabled={!!busy} onClick={() => void mockAction("/api/billing/mock/cancel-subscription", "cancel")}>Simulate cancellation webhook</button>
-            <button className="btn secondary" disabled={!!busy} onClick={() => void mockAction("/api/billing/mock/enforce-grace-period", "grace")}>Enforce grace period now</button>
+            {sub?.providerSubscriptionId && billingPortalAvailable && (
+              <button
+                className="btn secondary"
+                disabled={!!busy}
+                onClick={() => void billingAction("/api/billing/portal", "portal")}
+              >
+                {busy === "portal" ? "Opening billing..." : "Manage payment method"}
+              </button>
+            )}
+            {paidSubscription && (
+              <button
+                className="btn secondary"
+                disabled={!!busy}
+                onClick={() => {
+                  if (window.confirm("Cancel this subscription immediately and move the workspace to the Free plan?")) {
+                    void billingAction("/api/billing/cancel", "cancel");
+                  }
+                }}
+              >
+                {busy === "cancel" ? "Canceling..." : "Cancel subscription"}
+              </button>
+            )}
           </div>
-        </details>
+        )}
+        {paidSubscription && <div className="muted">Changing plans requires canceling the current subscription first.</div>}
+        {pendingPlanKey && <div className="muted">Checkout for {pendingPlanKey} is pending. Reopen that plan to continue.</div>}
       </div>
 
       <div className="grid grid-3">
@@ -91,7 +115,13 @@ export default function BillingPage() {
               <li>{plan.features?.teamManagement ? "Team management" : "Single user"}</li>
             </ul>
             {plan.key !== "FREE" ? (
-              <button className="btn" disabled={!!busy} onClick={() => void checkout(plan.key)}>{busy === plan.key ? "Creating checkout..." : `Choose ${plan.name}`}</button>
+              <button
+                className="btn"
+                disabled={!!busy || paidSubscription || (!!pendingPlanKey && pendingPlanKey !== plan.key)}
+                onClick={() => void checkout(plan.key)}
+              >
+                {busy === plan.key ? "Opening checkout..." : pendingPlanKey === plan.key ? `Continue ${plan.name} checkout` : paidSubscription && plan.key === sub?.plan?.key ? "Current plan" : `Choose ${plan.name}`}
+              </button>
             ) : (
               <button className="btn secondary" disabled>Free plan</button>
             )}

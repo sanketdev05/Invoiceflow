@@ -9,8 +9,10 @@ This document captures known gaps, constraints, and recommended next steps for I
 - Auth flow with httpOnly cookie JWT
 - Workspace-scoped basic data model
 - Prisma schema and seeded plans
-- Mock Stripe-like checkout/webhook lifecycle
+- Stripe-hosted subscription checkout and signed webhook lifecycle
 - Idempotent webhook event recording
+- PostgreSQL-backed IP rate limits for login/registration and workspace invoice-email volume limits
+- Webhook timestamp freshness, normalized-payload, and stored billing-identity validation
 - Grace-period enforcement path
 - Plan-based entitlement checks on server
 - Responsive frontend layout for mobile through large screens
@@ -20,7 +22,6 @@ This document captures known gaps, constraints, and recommended next steps for I
 
 ### What is intentionally incomplete
 
-- Real Stripe integration (skeleton only)
 - Subscription-event email delivery (stub)
 - Invoice delivery logs, bounce handling, and automated retry workflow
 - Billing-period-aware invoice metering
@@ -32,7 +33,7 @@ This document captures known gaps, constraints, and recommended next steps for I
 ### Do not do without explicit approval
 
 - **Do not commit secrets** or real credentials into `.env`, source, docs, or tests.
-- **Do not switch billing to real Stripe in production** without implementing signature verification, event normalization, idempotency review, and secret management.
+- **Do not enable live Stripe billing** without verifying the Stripe account configuration, webhook delivery, secrets management, and migration plan in the target environment.
 - **Do not remove webhook idempotency**. `WebhookEvent.provider_externalId` uniqueness and processed checks are critical.
 - **Do not rely on frontend-only gating** for paid features. Server-side checks must remain authoritative.
 - **Do not downgrade dependencies** just to silence audit warnings unless the tradeoff is reviewed.
@@ -51,10 +52,9 @@ This document captures known gaps, constraints, and recommended next steps for I
 | Area | Issue | Risk | Suggested direction |
 |---|---|---|---|
 | Invoice limit | Uses total invoice count, not billing period | Incorrect enforcement over time | Add billing-period metering table/window based on subscription period |
-| Stripe | `StripeBillingProvider` is skeleton | No real payments | Implement Stripe SDK, webhook verification, event normalization mapping |
 | Invoice delivery | Attempts and provider IDs are persisted; ambiguous outcomes past Resend's idempotency window need manual reconciliation, and delivery/bounce events are not tracked | Uncertain sends require operator follow-up; bounces may go unnoticed | Add provider delivery webhooks and a supported reconciliation workflow |
 | Invoice template | Uses current workspace/client/invoice fields only | Cannot show issuer address, logo, tax, or payment instructions | Add invoice/business profile fields before expanding the PDF template |
-| Auth/security | No CSRF token/rate limiting/account lockout | Abuse/security gaps | Add rate limiting, CSRF strategy as needed, audit logging, password reset flows |
+| Auth/security | No CSRF token/account lockout or full production hardening; auth rate limits are IP-based and fixed-window | Abuse/security gaps, including distributed attacks and shared-NAT effects | Add CSRF strategy as needed, audit logging, password reset flows, and deployment-specific trusted-proxy configuration |
 | Observability | Console logs only | Hard to debug production | Add structured logging, request IDs, error tracking, metrics |
 | Tests | Focused PostgreSQL integration coverage exists for workspace integrity and dashboard isolation | Billing lifecycle and most UI flows remain untested | Add integration/E2E tests for billing lifecycle and entitlements |
 | Webhook processing | Minimal processing error handling | Failed events may need replay strategy | Persist processing errors/retries/dead-letter workflow |
@@ -65,17 +65,14 @@ This document captures known gaps, constraints, and recommended next steps for I
 
 1. **Add automated tests for billing lifecycle**
    - Register/login, checkout, webhook idempotency, payment failure, grace enforcement, cancellation, entitlement gating.
-2. **Implement real Stripe provider behind existing interface**
-   - Keep `NormalizedBillingEvent` contract stable.
-   - Verify Stripe signatures and map events carefully.
-3. **Make invoice limit period-aware**
+2. **Make invoice limit period-aware**
    - Track invoice usage by billing cycle; keep plan limits configurable.
-4. **Improve invoice delivery reliability**
+3. **Improve invoice delivery reliability**
    - Add delivery logs, bounce handling, and retry/reconciliation without resending accepted messages.
-5. **Expand invoice details**
+4. **Expand invoice details**
    - Add business profile, tax, and payment-instruction fields before extending PDF content.
-6. **Production hardening**
-   - Rate limiting, structured logs, monitoring, secrets management, migration/backup strategy.
+5. **Production hardening**
+   - Add CSRF protection, structured logs, monitoring, secrets management, and migration/backup strategy. Validate live Stripe setup and webhook delivery in the deployment environment before enabling charges.
 
 ## Instructions for future AI agents
 

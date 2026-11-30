@@ -1,17 +1,16 @@
 ﻿import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
+import { env } from "../config/env.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { requireAuth, AuthedRequest } from "../middleware/auth.js";
 import {
+  cancelWorkspaceSubscription,
   createCheckout,
-  ensureWorkspaceSubscription,
-  triggerMockCancellation,
-  triggerMockCheckoutComplete,
-  triggerMockPaymentFailure
+  createBillingPortalSession,
+  ensureWorkspaceSubscription
 } from "../services/subscriptionService.js";
 import { getWorkspaceEntitlements } from "../services/entitlementService.js";
-import { enforceGracePeriods } from "../jobs/gracePeriodJob.js";
 
 const router = Router();
 
@@ -27,7 +26,11 @@ router.get("/subscription", requireAuth, asyncHandler(async (req: AuthedRequest,
     include: { plan: true }
   });
   const entitlements = await getWorkspaceEntitlements(req.auth!.workspaceId);
-  res.json({ subscription, entitlements });
+  res.json({
+    subscription,
+    entitlements,
+    billingPortalAvailable: Boolean(env.stripeBillingPortalConfigurationId)
+  });
 }));
 
 const checkoutSchema = z.object({ planKey: z.enum(["PRO", "BUSINESS"]) });
@@ -36,28 +39,18 @@ router.post("/checkout", requireAuth, asyncHandler(async (req: AuthedRequest, re
   const { planKey } = checkoutSchema.parse(req.body);
   const user = await prisma.user.findUnique({ where: { id: req.auth!.userId } });
   if (!user) return res.status(404).json({ message: "User not found" });
-  const session = await createCheckout(req.auth!.workspaceId, user.id, user.email, planKey);
+  const session = await createCheckout(req.auth!.workspaceId, user.email, planKey);
   res.json({ checkout: session });
 }));
 
-router.post("/mock/complete-checkout", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
-  const result = await triggerMockCheckoutComplete(req.auth!.workspaceId);
-  res.json({ ok: true, result });
+router.post("/cancel", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
+  const result = await cancelWorkspaceSubscription(req.auth!.workspaceId);
+  res.json(result);
 }));
 
-router.post("/mock/fail-payment", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
-  const result = await triggerMockPaymentFailure(req.auth!.workspaceId);
-  res.json({ ok: true, result });
-}));
-
-router.post("/mock/cancel-subscription", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
-  const result = await triggerMockCancellation(req.auth!.workspaceId);
-  res.json({ ok: true, result });
-}));
-
-router.post("/mock/enforce-grace-period", requireAuth, asyncHandler(async (_req: AuthedRequest, res) => {
-  const result = await enforceGracePeriods();
-  res.json({ ok: true, result });
+router.post("/portal", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
+  const url = await createBillingPortalSession(req.auth!.workspaceId);
+  res.json({ url });
 }));
 
 export default router;

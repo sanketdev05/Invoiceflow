@@ -1,7 +1,12 @@
 ﻿import { Router } from "express";
-import { BillingProvider } from "@prisma/client";
+import { z } from "zod";
 import { getBillingProvider } from "../billing/index.js";
-import { processNormalizedEvent } from "../services/subscriptionService.js";
+import { normalizedBillingEventSchema } from "../billing/types.js";
+import {
+  InvalidWebhookEventError,
+  processNormalizedEvent,
+  WebhookRecordsNotReadyError
+} from "../services/subscriptionService.js";
 
 const router = Router();
 
@@ -14,13 +19,27 @@ router.post("/billing", async (req, res) => {
       return res.status(400).json({ message: result.error ?? "Invalid webhook signature" });
     }
 
-    const events = result.normalizedEvents ?? [];
-    for (const event of events) {
-      await processNormalizedEvent(provider.name as BillingProvider, event);
+    const parsedEvents = z.array(normalizedBillingEventSchema).safeParse(result.normalizedEvents ?? []);
+    if (!parsedEvents.success) {
+      return res.status(400).json({ message: "Invalid webhook event payload" });
     }
 
-    return res.json({ received: true, processed: events.length });
+    for (const event of parsedEvents.data) {
+      if (event.provider !== provider.name) {
+        return res.status(400).json({ message: "Webhook event provider does not match the configured provider." });
+      }
+      await processNormalizedEvent(provider.name, event);
+    }
+
+    return res.json({ received: true, processed: parsedEvents.data.length });
   } catch (err) {
+    if (err instanceof InvalidWebhookEventError) {
+      return res.status(400).json({ message: err.message });
+    }
+    if (err instanceof WebhookRecordsNotReadyError) {
+      res.setHeader("Retry-After", "30");
+      return res.status(503).json({ message: "Webhook billing records are not ready. Retry delivery." });
+    }
     console.error("Webhook processing failed", err);
     return res.status(500).json({ message: "Webhook processing failed" });
   }

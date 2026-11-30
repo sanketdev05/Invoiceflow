@@ -105,15 +105,17 @@ model Subscription {
   planId                 String
   plan                   Plan               @relation(fields: [planId], references: [id])
   status                 SubscriptionStatus @default(INCOMPLETE)
-  provider               BillingProvider    @default(MOCK)
+  provider               BillingProvider    @default(STRIPE)
   providerSubscriptionId String?            @unique
-  providerCheckoutId     String?
+  providerCheckoutId     String?            @unique
+  checkoutAttemptId      String?
   currentPeriodStart     DateTime?
   currentPeriodEnd       DateTime?
   cancelAtPeriodEnd      Boolean            @default(false)
   gracePeriodEndsAt      DateTime?
   canceledAt             DateTime?
   lastPaymentError       String?
+  lastProviderEventAt    DateTime?
   createdAt              DateTime           @default(now())
   updatedAt              DateTime           @updatedAt
 }
@@ -201,4 +203,17 @@ model InvoiceEmailDeliveryAttempt {
 
   @@unique([workspaceId, idempotencyKey])
   @@index([workspaceId, invoiceId, status])
+  @@index([workspaceId, createdAt])
+}
+
+model RateLimitBucket {
+  id         String   @id @default(cuid())
+  scope      String
+  clientKey  String
+  windowStart DateTime
+  count      Int      @default(0)
+  createdAt  DateTime @default(now())
+
+  @@unique([scope, clientKey, windowStart])
+  @@index([windowStart])
 }

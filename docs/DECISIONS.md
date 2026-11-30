@@ -134,3 +134,14 @@ This document records decisions made by the user and by the AI assistant during 
 - **Invoice PDF/email delivery implemented narrowly**: PDFKit and Resend support invoice downloads and confirmed email sending; subscription-event email and delivery tracking remain future work.
 - **Focused tests added**: PDF generation and Resend request behavior have unit tests; broader API/UI coverage remains future work.
 - **Commit granularity limitation**: because files were modified before any initial commit, historical separation of "bugfix vs dep upgrade" inside same file is imperfect unless reconstructing old versions.
+
+## Stripe billing integration
+
+The user approved replacing mock billing with Stripe and selected these lifecycle rules:
+
+- PRO and BUSINESS resolve to `STRIPE_PRICE_PRO_ID` and `STRIPE_PRICE_BUSINESS_ID`; checkout rejects Prices that do not match the seeded monthly USD catalog.
+- Legacy mock-paid subscriptions downgrade to Free/canceled through an additive migration. Existing `WebhookEvent` audit rows and the `MOCK` enum value remain intact.
+- Customer cancellation is immediate in Stripe. Local state downgrades to Free only after Stripe confirms cancellation.
+- A payment failure removes paid entitlements immediately while the subscription is `PAST_DUE`; after the existing seven-day grace period, the backend cancels the Stripe subscription before local downgrade.
+- Stripe Checkout, signed webhook verification, and the optional Billing Portal replace all mock checkout routes and UI. Portal cancellation and plan changes must remain disabled so cancellation follows the approved immediate policy.
+- Production requires all Stripe settings and a live `sk_live_` key. No live Stripe transaction or database migration was run during implementation.

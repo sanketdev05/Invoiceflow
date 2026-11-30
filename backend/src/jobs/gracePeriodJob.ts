@@ -1,40 +1,26 @@
-﻿import { NotificationType, SubscriptionStatus } from "@prisma/client";
+import { BillingProvider, SubscriptionStatus } from "@prisma/client";
 import { prisma } from "../lib/prisma.js";
-import { createNotification } from "../services/notificationService.js";
+import { cancelPastDueSubscription } from "../services/subscriptionService.js";
 
 export async function enforceGracePeriods() {
   const now = new Date();
   const due = await prisma.subscription.findMany({
     where: {
       status: SubscriptionStatus.PAST_DUE,
+      provider: BillingProvider.STRIPE,
       gracePeriodEndsAt: { lte: now }
     },
-    include: { workspace: { include: { owner: true } } }
+    select: { id: true, workspaceId: true, providerSubscriptionId: true }
   });
-
-  const freePlan = await prisma.plan.findUnique({ where: { key: "FREE" } });
-  if (!freePlan) throw new Error("FREE plan not seeded");
 
   const results = [];
   for (const sub of due) {
-    const updated = await prisma.subscription.update({
-      where: { id: sub.id },
-      data: {
-        planId: freePlan.id,
-        status: SubscriptionStatus.CANCELED,
-        canceledAt: now,
-        gracePeriodEndsAt: null,
-        cancelAtPeriodEnd: false
-      }
-    });
-    await createNotification({
-      userId: sub.workspace.owner.id,
-      type: NotificationType.SUBSCRIPTION_CANCELED,
-      title: "Subscription canceled after grace period",
-      message: "Your grace period ended and the subscription was canceled. Your account is now on the Free plan.",
-      metadata: { subscriptionId: sub.id, enforcedAt: now.toISOString() }
-    });
-    results.push(updated.id);
+    const canceled = await cancelPastDueSubscription(
+      sub.workspaceId,
+      sub.id,
+      sub.providerSubscriptionId
+    );
+    if (canceled) results.push(sub.id);
   }
 
   return { enforced: results.length, subscriptionIds: results };

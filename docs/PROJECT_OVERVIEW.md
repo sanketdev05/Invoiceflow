@@ -7,7 +7,7 @@ InvoiceFlow is a **SaaS billing-lifecycle MVP** for freelancers and small busine
 - user registration/login
 - workspace-scoped data
 - plan catalog (Free/Pro/Business)
-- mock Stripe-like checkout and webhooks
+- Stripe-hosted checkout and signed webhooks
 - subscription state transitions
 - grace-period handling
 - plan-based feature gating
@@ -17,16 +17,16 @@ It is intentionally an MVP: some capabilities are implemented as stubs or simpli
 
 ## Current stack
 
-| Area | Technology | Notes |
-|---|---|---|
-| Backend runtime | Node.js (tested with Node 24.x in session) | Prisma 7 requires Node 20.19+/22.12+/24+ |
-| Backend framework | Express 5 | Async handler still used; error handler returns proper status |
-| Language | TypeScript 7 | Backend uses `NodeNext`; frontend uses `Bundler` resolution |
-| ORM/DB | Prisma 7 + PostgreSQL | Driver adapter via `@prisma/adapter-pg` + `pg` |
-| Validation | Zod 4 | Used in route input schemas |
-| Auth | JWT in httpOnly cookie + bcryptjs | Each user owns one or more workspaces |
-| Frontend | React 19 + Vite 8 | React Router 7 |
-| Styling | Plain CSS | Responsive custom CSS in `frontend/src/styles/app.css` |
+| Area              | Technology                                 | Notes                                                         |
+| ----------------- | ------------------------------------------ | ------------------------------------------------------------- |
+| Backend runtime   | Node.js (tested with Node 24.x in session) | Prisma 7 requires Node 20.19+/22.12+/24+                      |
+| Backend framework | Express 5                                  | Async handler still used; error handler returns proper status |
+| Language          | TypeScript 7                               | Backend uses `NodeNext`; frontend uses `Bundler` resolution   |
+| ORM/DB            | Prisma 7 + PostgreSQL                      | Driver adapter via `@prisma/adapter-pg` + `pg`                |
+| Validation        | Zod 4                                      | Used in route input schemas                                   |
+| Auth              | JWT in httpOnly cookie + bcryptjs          | Each user owns one or more workspaces                         |
+| Frontend          | React 19 + Vite 8                          | React Router 7                                                |
+| Styling           | Plain CSS                                  | Responsive custom CSS in `frontend/src/styles/app.css`        |
 
 ## Product capabilities
 
@@ -35,7 +35,7 @@ It is intentionally an MVP: some capabilities are implemented as stubs or simpli
 - **Auth**: register, login, logout, `/me` session endpoint.
 - **Workspace model**: one user owns multiple private workspaces; login asks the owner to choose when there is more than one.
 - **Plans**: FREE ($0, 5 invoices), PRO ($15/mo), BUSINESS ($49/mo), seeded by Prisma seed.
-- **Billing lifecycle (mock)**: checkout session creation, signed webhook events, idempotent webhook processing.
+- **Billing lifecycle (Stripe)**: hosted checkout, signed webhooks, immediate cancellation, billing-portal payment-method management, and idempotent webhook processing.
 - **Subscription states**: `INCOMPLETE`, `ACTIVE`, `PAST_DUE`, `CANCELED`, `TRIALING` enum exists; lifecycle uses core states.
 - **Grace period**: payment failure sets `PAST_DUE` + `gracePeriodEndsAt`; job/enforcement endpoint cancels overdue subscriptions and downgrades to FREE.
 - **Entitlements**: analytics, custom branding, multiple users, team management, advanced analytics, invoice limit.
@@ -49,9 +49,9 @@ It is intentionally an MVP: some capabilities are implemented as stubs or simpli
 
 - **Subscription email notifications**: remain stubbed; invoice delivery uses Resend.
 - **Invoice delivery tracking**: attempts and Resend message IDs are persisted with idempotent retries; ambiguous attempts beyond the provider retry window need manual reconciliation. Bounce handling and delivery webhooks are not implemented.
-- **Stripe real integration**: adapter skeleton only.
+- **Stripe integration**: hosted subscription checkout, webhook verification/event reconciliation, customer cancellation, and optional payment-method portal; test/live Stripe account configuration is external.
 - **Invoice limit enforcement**: MVP total-invoice count check, not billing-period metering.
-- **Real payment capture**: none; mock provider simulates events.
+- **Stripe test/live account setup and webhook delivery** must be configured outside the application.
 - **Workspace sharing**: invitations, roles, and collaboration are not implemented; workspaces are owner-only.
 
 ## Setup
@@ -119,59 +119,60 @@ npm run dev
 
 See [backend/.env.example](../backend/.env.example). Key variables:
 
-| Variable | Purpose | Default/example |
-|---|---|---|
-| `PORT` | Backend port | `4000` |
-| `CLIENT_URL` | CORS origin / frontend URL | `http://localhost:5173` |
-| `DATABASE_URL` | PostgreSQL connection string | local postgres example |
-| `JWT_SECRET` | JWT signing secret | replace in real use |
-| `JWT_EXPIRES_IN` | JWT expiry | `7d` |
-| `COOKIE_NAME` | Auth cookie name | `invoiceflow_token` |
-| `BILLING_PROVIDER` | `mock` or `stripe` | `mock` |
-| `MOCK_WEBHOOK_SECRET` | Mock webhook signature secret | `mock_webhook_secret` |
-| `GRACE_PERIOD_DAYS` | Days before past-due cancellation | `7` |
-| `STRIPE_*` | Future Stripe integration | empty/placeholders |
-| `EMAIL_PROVIDER` | Invoice email provider (`resend`) | `resend` |
-| `RESEND_API_KEY` | Resend API key for invoice delivery | empty; configure locally |
-| `EMAIL_FROM` | Verified sender identity for invoice emails | `InvoiceFlow <...>` |
+| Variable              | Purpose                                     | Default/example          |
+| --------------------- | ------------------------------------------- | ------------------------ |
+| `PORT`                | Backend port                                | `4000`                   |
+| `CLIENT_URL`          | CORS origin / frontend URL                  | `http://localhost:5173`  |
+| `DATABASE_URL`        | PostgreSQL connection string                | local postgres example   |
+| `JWT_SECRET`          | JWT signing secret                          | replace in real use      |
+| `JWT_EXPIRES_IN`      | JWT expiry                                  | `7d`                     |
+| `COOKIE_NAME`         | Auth cookie name                            | `invoiceflow_token`      |
+| `BILLING_PROVIDER`    | Billing provider; only `stripe` is supported | `stripe`                 |
+| `GRACE_PERIOD_DAYS`   | Days before past-due cancellation           | `7`                      |
+| `STRIPE_SECRET_KEY`   | Stripe API secret key                       | empty in development     |
+| `STRIPE_WEBHOOK_SECRET` | Stripe webhook signing secret             | empty in development     |
+| `STRIPE_PRICE_PRO_ID` | Monthly USD Stripe Price for PRO             | empty in development     |
+| `STRIPE_PRICE_BUSINESS_ID` | Monthly USD Stripe Price for BUSINESS  | empty in development     |
+| `STRIPE_BILLING_PORTAL_CONFIGURATION_ID` | Optional payment-only portal configuration | empty |
+| `EMAIL_PROVIDER`      | Invoice email provider (`resend`)           | `resend`                 |
+| `RESEND_API_KEY`      | Resend API key for invoice delivery         | empty; configure locally |
+| `EMAIL_FROM`          | Verified sender identity for invoice emails | `InvoiceFlow <...>`      |
+
+Production and staging startup require a valid HTTPS `CLIENT_URL`, PostgreSQL `DATABASE_URL`, a non-default `JWT_SECRET` of at least 32 bytes, and all four Stripe settings. Production also requires an `sk_live_` key. Unknown providers and mock billing are rejected.
+
+Login and registration are limited per client IP using PostgreSQL-backed fixed windows (10 login attempts per 15 minutes; 5 registrations per hour). Invoice email delivery is limited to 20 distinct new idempotency keys per workspace per rolling 24 hours; retries with an existing key do not consume another slot. The historical `MOCK` database enum is retained, but mock checkout and webhook controls have been removed. Legacy mock-paid subscriptions are downgraded to Free/canceled by the Stripe migration while webhook audit events are retained.
 
 ## Scripts
 
 ### Backend
 
-| Script | Command | Purpose |
-|---|---|---|
-| `dev` | `tsx watch src/index.ts` | Dev server with watch |
-| `build` | clean dist + `tsc -p tsconfig.build.json` | Compile backend to `dist/` |
-| `start` | `node dist/index.js` | Run compiled backend |
-| `prisma:generate` | `prisma generate` | Generate Prisma client |
-| `prisma:migrate` | `prisma migrate dev` | Dev migration |
-| `prisma:seed` | `tsx prisma/seed.ts` | Seed plans |
-| `db:setup` | generate + migrate + seed | Full local DB setup |
-| `test:integration` | PostgreSQL integration tests | Test invoice workspace constraints, workspace selection, and dashboard isolation |
+| Script             | Command                                   | Purpose                                                                          |
+| ------------------ | ----------------------------------------- | -------------------------------------------------------------------------------- |
+| `dev`              | `tsx watch src/index.ts`                  | Dev server with watch                                                            |
+| `build`            | clean dist + `tsc -p tsconfig.build.json` | Compile backend to `dist/`                                                       |
+| `start`            | `node dist/index.js`                      | Run compiled backend                                                             |
+| `prisma:generate`  | `prisma generate`                         | Generate Prisma client                                                           |
+| `prisma:migrate`   | `prisma migrate dev`                      | Dev migration                                                                    |
+| `prisma:seed`      | `tsx prisma/seed.ts`                      | Seed plans                                                                       |
+| `db:setup`         | generate + migrate + seed                 | Full local DB setup                                                              |
+| `test:integration` | PostgreSQL integration tests              | Test workspace constraints/isolation, dashboard isolation, auth throttling, and invoice email limits |
+| `test:security`   | focused configuration/webhook security tests | Validate production config and Stripe webhook verification |
 
 ### Frontend
 
-| Script | Command | Purpose |
-|---|---|---|
-| `dev` | `vite` | Dev server |
-| `build` | `tsc -b && vite build` | Typecheck/build production bundle |
-| `preview` | `vite preview` | Preview built frontend |
+| Script    | Command                | Purpose                           |
+| --------- | ---------------------- | --------------------------------- |
+| `dev`     | `vite`                 | Dev server                        |
+| `build`   | `tsc -b && vite build` | Typecheck/build production bundle |
+| `preview` | `vite preview`         | Preview built frontend            |
 
-## Mock billing lifecycle test flow
+## Stripe test-mode flow
 
-1. Register/login.
-2. Open Billing and choose PRO or BUSINESS.
-3. Complete mock checkout; frontend calls backend mock-complete endpoint.
-4. Backend generates signed mock webhook and processes `checkout.session.completed`.
-5. Subscription becomes `ACTIVE`.
-6. Simulate payment failure: `invoice.payment_failed` makes subscription `PAST_DUE`, sets grace period, creates notification, logs stub email.
-7. Enforce grace period now or wait for job: overdue `PAST_DUE` becomes `CANCELED` and downgrades to FREE.
-8. Simulate cancellation webhook: `customer.subscription.deleted` also downgrades to FREE.
+Configure Stripe test-mode secret/webhook secrets and recurring Price IDs as described in the README. Use Stripe Checkout for signup and deliver the four supported subscription/payment events to `/api/webhooks/billing`. Automated tests validate signature handling and event normalization without making live Stripe requests.
 
 ## PostgreSQL integration tests
 
-Use a dedicated local PostgreSQL database named `invoiceflow_constraint_test`. Set both `TEST_DATABASE_URL` and `DATABASE_URL` to that database, apply migrations with `npx prisma migrate deploy`, then run `npm run test:integration` from `backend/`. The integration tests refuse other database names and non-local hosts. Do not use a development or production database.
+Use a dedicated local PostgreSQL database named `invoiceflow_constraint_test`. Set both `TEST_DATABASE_URL` and `DATABASE_URL` to that database, apply migrations with `npx prisma migrate deploy`, then run `npm run test:integration` from `backend/`. The integration tests cover workspace integrity/isolation, auth throttling, and invoice email limits; they refuse other database names and non-local hosts. Do not use a development or production database.
 
 ## Verification
 

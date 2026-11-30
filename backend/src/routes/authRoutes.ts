@@ -4,9 +4,12 @@ import { prisma } from "../lib/prisma.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { clearAuthCookie, hashPassword, setAuthCookie, signAuthToken, verifyPassword } from "../utils/auth.js";
 import { requireAuth, AuthedRequest } from "../middleware/auth.js";
+import { createRateLimit } from "../middleware/rateLimit.js";
 import { ensureWorkspaceSubscription } from "../services/subscriptionService.js";
 
 const router = Router();
+const loginRateLimit = createRateLimit({ scope: "auth:login", limit: 10, windowMs: 15 * 60 * 1000 });
+const registrationRateLimit = createRateLimit({ scope: "auth:register", limit: 5, windowMs: 60 * 60 * 1000 });
 
 const registerSchema = z.object({
   name: z.string().min(1),
@@ -15,7 +18,7 @@ const registerSchema = z.object({
   workspaceName: z.string().min(1).optional()
 });
 
-router.post("/register", asyncHandler(async (req, res) => {
+router.post("/register", registrationRateLimit, asyncHandler(async (req, res) => {
   const input = registerSchema.parse(req.body);
   const existing = await prisma.user.findUnique({ where: { email: input.email.toLowerCase() } });
   if (existing) return res.status(409).json({ message: "Email already registered" });
@@ -50,7 +53,7 @@ const loginSchema = z.object({
   workspaceId: z.string().min(1).optional()
 });
 
-router.post("/login", asyncHandler(async (req, res) => {
+router.post("/login", loginRateLimit, asyncHandler(async (req, res) => {
   const input = loginSchema.parse(req.body);
   const user = await prisma.user.findUnique({ where: { email: input.email.toLowerCase() }, include: { workspaces: true } });
   if (!user || user.workspaces.length === 0) return res.status(401).json({ message: "Invalid credentials" });

@@ -1,4 +1,5 @@
-﻿import { Router } from "express";
+import { Response, Router } from "express";
+import { InvoiceEmailDeliveryAttempt } from "@prisma/client";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import { prisma } from "../lib/prisma.js";
@@ -16,6 +17,8 @@ import {
 const router = Router();
 const deliveryLeaseMs = 60_000;
 const resendSafeRetryWindowMs = 23 * 60 * 60 * 1000;
+const invoiceEmailLimit = 20;
+const invoiceEmailWindowMs = 24 * 60 * 60 * 1000;
 
 const dateOnlySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
   const date = new Date(`${value}T12:00:00.000Z`);
@@ -62,6 +65,91 @@ async function finalizeAcceptedDelivery(
     throw new Error("Accepted invoice email could not be reconciled.");
   }
   return updatedInvoice;
+}
+
+async function respondForExistingDelivery(
+  res: Response,
+  invoice: { id: string; workspaceId: string; client: { email: string } },
+  delivery: InvoiceEmailDeliveryAttempt
+) {
+  if (delivery.status === "ACCEPTED") {
+    if (!delivery.acceptedAt || !delivery.providerMessageId) {
+      res.status(500).json({ message: "The accepted email attempt is missing reconciliation details." });
+      return true;
+    }
+    const updatedInvoice = await finalizeAcceptedDelivery(
+      invoice.workspaceId,
+      invoice.id,
+      delivery.id,
+      delivery.acceptedAt
+    );
+    res.json({
+      invoice: updatedInvoice,
+      deliveryStatus: "ACCEPTED",
+      providerMessageId: delivery.providerMessageId,
+      message: `This invoice email was already accepted by Resend for ${invoice.client.email}.`
+    });
+    return true;
+  }
+  if (delivery.status === "FAILED") {
+    res.status(422).json({
+      deliveryStatus: "FAILED",
+      retryWithNewKey: true,
+      message: delivery.errorMessage || "Resend rejected this invoice email. Start a new send after resolving the error."
+    });
+    return true;
+  }
+  return false;
+}
+
+export async function reserveInvoiceEmailAttempt(
+  workspaceId: string,
+  invoiceId: string,
+  idempotencyKey: string
+) {
+  return prisma.$transaction(async (transaction) => {
+    await transaction.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${workspaceId}, 0))`;
+
+    const existing = await transaction.invoiceEmailDeliveryAttempt.findUnique({
+      where: { workspaceId_idempotencyKey: { workspaceId, idempotencyKey } }
+    });
+    if (existing) return { kind: "existing" as const, delivery: existing };
+
+    const active = await transaction.invoiceEmailDeliveryAttempt.findUnique({
+      where: { activeInvoiceId: invoiceId }
+    });
+    if (active) return { kind: "active" as const, delivery: active };
+
+    const now = new Date();
+    const cutoff = new Date(now.getTime() - invoiceEmailWindowMs);
+    const where = { workspaceId, createdAt: { gte: cutoff } };
+    const count = await transaction.invoiceEmailDeliveryAttempt.count({ where });
+    if (count >= invoiceEmailLimit) {
+      const oldest = await transaction.invoiceEmailDeliveryAttempt.findFirst({
+        where,
+        orderBy: { createdAt: "asc" },
+        select: { createdAt: true }
+      });
+      if (!oldest) throw new Error("Invoice email limit count has no matching attempts.");
+      return {
+        kind: "limited" as const,
+        retryAfterSeconds: Math.max(
+          1,
+          Math.ceil((oldest.createdAt.getTime() + invoiceEmailWindowMs - now.getTime()) / 1000)
+        )
+      };
+    }
+
+    const delivery = await transaction.invoiceEmailDeliveryAttempt.create({
+      data: {
+        workspaceId,
+        invoiceId,
+        activeInvoiceId: invoiceId,
+        idempotencyKey
+      }
+    });
+    return { kind: "reserved" as const, delivery };
+  });
 }
 
 const invoiceSchema = z.object({
@@ -141,43 +229,8 @@ router.post("/:id/send", requireAuth, asyncHandler(async (req: AuthedRequest, re
   if (delivery && delivery.invoiceId !== invoice.id) {
     return res.status(409).json({ message: "This Idempotency-Key was already used for a different invoice." });
   }
-  if (delivery?.status === "ACCEPTED") {
-    if (!delivery.acceptedAt || !delivery.providerMessageId) {
-      return res.status(500).json({ message: "The accepted email attempt is missing reconciliation details." });
-    }
-    const updatedInvoice = await finalizeAcceptedDelivery(
-      invoice.workspaceId,
-      invoice.id,
-      delivery.id,
-      delivery.acceptedAt
-    );
-    return res.json({
-      invoice: updatedInvoice,
-      deliveryStatus: "ACCEPTED",
-      providerMessageId: delivery.providerMessageId,
-      message: `This invoice email was already accepted by Resend for ${invoice.client.email}.`
-    });
-  }
-  if (delivery?.status === "FAILED") {
-    return res.status(422).json({
-      deliveryStatus: "FAILED",
-      retryWithNewKey: true,
-      message: delivery.errorMessage || "Resend rejected this invoice email. Start a new send after resolving the error."
-    });
-  }
-
-  if (!delivery) {
-    const activeDelivery = await prisma.invoiceEmailDeliveryAttempt.findUnique({
-      where: { activeInvoiceId: invoice.id }
-    });
-    if (activeDelivery) {
-      return res.status(409).json({
-        deliveryStatus: activeDelivery.status,
-        retryWithSameKey: true,
-        retryKey: activeDelivery.idempotencyKey,
-        message: "A previous invoice email has an unresolved outcome. Retry that same send request instead of starting another."
-      });
-    }
+  if (delivery && await respondForExistingDelivery(res, invoice, delivery)) {
+    return;
   }
 
   if (invoice.status === "PAID" || invoice.status === "VOID") {
@@ -188,35 +241,30 @@ router.post("/:id/send", requireAuth, asyncHandler(async (req: AuthedRequest, re
   }
 
   if (!delivery) {
-    try {
-      delivery = await prisma.invoiceEmailDeliveryAttempt.create({
-        data: {
-          workspaceId: invoice.workspaceId,
-          invoiceId: invoice.id,
-          activeInvoiceId: invoice.id,
-          idempotencyKey: parsedKey.data
-        }
+    const reservation = await reserveInvoiceEmailAttempt(
+      invoice.workspaceId,
+      invoice.id,
+      parsedKey.data
+    );
+    if (reservation.kind === "limited") {
+      res.setHeader("Retry-After", String(reservation.retryAfterSeconds));
+      return res.status(429).json({
+        message: "This workspace has reached its invoice email send limit. Try again after the limit resets."
       });
-    } catch (error) {
-      delivery = await prisma.invoiceEmailDeliveryAttempt.findUnique({ where: attemptWhere });
-      if (!delivery) {
-        const activeDelivery = await prisma.invoiceEmailDeliveryAttempt.findUnique({
-          where: { activeInvoiceId: invoice.id }
-        });
-        if (activeDelivery) {
-          return res.status(409).json({
-            deliveryStatus: activeDelivery.status,
-            retryWithSameKey: true,
-            retryKey: activeDelivery.idempotencyKey,
-            message: "A previous invoice email has an unresolved outcome. Retry that same send request instead of starting another."
-          });
-        }
-        throw error;
-      }
-      if (delivery.invoiceId !== invoice.id) {
-        return res.status(409).json({ message: "This Idempotency-Key was already used for a different invoice." });
-      }
     }
+    if (reservation.kind === "active") {
+      return res.status(409).json({
+        deliveryStatus: reservation.delivery.status,
+        retryWithSameKey: true,
+        retryKey: reservation.delivery.idempotencyKey,
+        message: "A previous invoice email has an unresolved outcome. Retry that same send request instead of starting another."
+      });
+    }
+    delivery = reservation.delivery;
+    if (delivery.invoiceId !== invoice.id) {
+      return res.status(409).json({ message: "This Idempotency-Key was already used for a different invoice." });
+    }
+    if (await respondForExistingDelivery(res, invoice, delivery)) return;
   }
 
   const now = new Date();

@@ -5,7 +5,6 @@ import Layout from "./components/Layout";
 import AuthPage from "./pages/AuthPage";
 import DashboardPage from "./pages/DashboardPage";
 import BillingPage from "./pages/BillingPage";
-import MockCheckoutPage from "./pages/MockCheckoutPage";
 import ClientsPage from "./pages/ClientsPage";
 import InvoicesPage from "./pages/InvoicesPage";
 import AnalyticsPage from "./pages/AnalyticsPage";
@@ -26,7 +25,6 @@ export default function App() {
       <Route path="/" element={<Protected><Layout /></Protected>}>
         <Route index element={<DashboardPage />} />
         <Route path="billing" element={<BillingPage />} />
-        <Route path="billing/mock-checkout" element={<MockCheckoutPage />} />
         <Route path="clients" element={<ClientsPage />} />
         <Route path="invoices" element={<InvoicesPage />} />
         <Route path="analytics" element={<AnalyticsPage />} />

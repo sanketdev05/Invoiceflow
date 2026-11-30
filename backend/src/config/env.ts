@@ -2,28 +2,122 @@ import dotenv from "dotenv";
 
 dotenv.config();
 
-function required(name: string, fallback?: string): string {
-  const value = process.env[name] ?? fallback;
+const developmentJwtSecret = "dev-secret-change-me";
+
+function required(source: NodeJS.ProcessEnv, name: string, fallback?: string): string {
+  const value = source[name] ?? fallback;
   if (!value) {
     throw new Error(`Missing required environment variable: ${name}`);
   }
   return value;
 }
 
-export const env = {
-  port: Number(process.env.PORT ?? 4000),
-  nodeEnv: process.env.NODE_ENV ?? "development",
-  clientUrl: required("CLIENT_URL", "http://localhost:5173"),
-  databaseUrl: required("DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/invoiceflow?schema=public"),
-  jwtSecret: required("JWT_SECRET", "dev-secret-change-me"),
-  jwtExpiresIn: process.env.JWT_EXPIRES_IN ?? "7d",
-  cookieName: process.env.COOKIE_NAME ?? "invoiceflow_token",
-  billingProvider: (process.env.BILLING_PROVIDER ?? "mock").toLowerCase(),
-  mockWebhookSecret: process.env.MOCK_WEBHOOK_SECRET ?? "mock_webhook_secret",
-  gracePeriodDays: Number(process.env.GRACE_PERIOD_DAYS ?? 7),
-  stripeSecretKey: process.env.STRIPE_SECRET_KEY ?? "",
-  stripeWebhookSecret: process.env.STRIPE_WEBHOOK_SECRET ?? "",
-  emailProvider: (process.env.EMAIL_PROVIDER ?? "resend").toLowerCase(),
-  emailFrom: process.env.EMAIL_FROM ?? "InvoiceFlow <no-reply@invoiceflow.local>",
-  resendApiKey: process.env.RESEND_API_KEY ?? ""
-};
+export function loadEnv(source: NodeJS.ProcessEnv) {
+  const nodeEnv = source.NODE_ENV?.trim().toLowerCase() ?? "development";
+  const isProduction = nodeEnv === "production" || nodeEnv === "staging";
+  if (!["development", "test", "production", "staging"].includes(nodeEnv)) {
+    throw new Error("NODE_ENV must be development, test, staging, or production.");
+  }
+  const rawBillingProvider = source.BILLING_PROVIDER ?? "stripe";
+  const billingProvider = rawBillingProvider.toLowerCase();
+
+  if (billingProvider !== "stripe") {
+    throw new Error("BILLING_PROVIDER must be 'stripe'; mock billing is no longer supported.");
+  }
+
+  const clientUrl = required(source, "CLIENT_URL", isProduction ? undefined : "http://localhost:5173");
+  let parsedClientUrl: URL;
+  try {
+    parsedClientUrl = new URL(clientUrl);
+  } catch {
+    throw new Error("CLIENT_URL must be a valid URL.");
+  }
+  if (isProduction && parsedClientUrl.protocol !== "https:") {
+    throw new Error("CLIENT_URL must use HTTPS in production and staging.");
+  }
+
+  const databaseUrl = required(
+    source,
+    "DATABASE_URL",
+    isProduction ? undefined : "postgresql://postgres:postgres@localhost:5432/invoiceflow?schema=public"
+  );
+  let parsedDatabaseUrl: URL;
+  try {
+    parsedDatabaseUrl = new URL(databaseUrl);
+  } catch {
+    throw new Error("DATABASE_URL must be a valid PostgreSQL connection URL.");
+  }
+  if (parsedDatabaseUrl.protocol !== "postgres:" && parsedDatabaseUrl.protocol !== "postgresql:") {
+    throw new Error("DATABASE_URL must be a PostgreSQL connection URL.");
+  }
+
+  const jwtSecret = required(source, "JWT_SECRET", isProduction ? undefined : developmentJwtSecret);
+  if (isProduction && (jwtSecret === developmentJwtSecret || Buffer.byteLength(jwtSecret, "utf8") < 32)) {
+    throw new Error("JWT_SECRET must be a non-default secret of at least 32 bytes in production.");
+  }
+
+  const stripeSecretKey = source.STRIPE_SECRET_KEY ?? "";
+  const stripeWebhookSecret = source.STRIPE_WEBHOOK_SECRET ?? "";
+  const stripePriceProId = source.STRIPE_PRICE_PRO_ID ?? "";
+  const stripePriceBusinessId = source.STRIPE_PRICE_BUSINESS_ID ?? "";
+  const stripeBillingPortalConfigurationId = source.STRIPE_BILLING_PORTAL_CONFIGURATION_ID ?? "";
+  if (stripeSecretKey && (!/^sk_(test|live)_/.test(stripeSecretKey) || stripeSecretKey.length < 24)) {
+    throw new Error("STRIPE_SECRET_KEY must be a Stripe secret key.");
+  }
+  if (stripeWebhookSecret && (!stripeWebhookSecret.startsWith("whsec_") || stripeWebhookSecret.length < 24)) {
+    throw new Error("STRIPE_WEBHOOK_SECRET must be a Stripe webhook signing secret.");
+  }
+  if (stripePriceProId && !/^price_[A-Za-z0-9]{8,}$/.test(stripePriceProId)) {
+    throw new Error("STRIPE_PRICE_PRO_ID must be a Stripe Price ID.");
+  }
+  if (stripePriceBusinessId && !/^price_[A-Za-z0-9]{8,}$/.test(stripePriceBusinessId)) {
+    throw new Error("STRIPE_PRICE_BUSINESS_ID must be a Stripe Price ID.");
+  }
+  if (stripePriceProId && stripePriceProId === stripePriceBusinessId) {
+    throw new Error("STRIPE_PRICE_PRO_ID and STRIPE_PRICE_BUSINESS_ID must be different.");
+  }
+  if (stripeBillingPortalConfigurationId && !stripeBillingPortalConfigurationId.startsWith("bpc_")) {
+    throw new Error("STRIPE_BILLING_PORTAL_CONFIGURATION_ID must be a Stripe Billing Portal Configuration ID.");
+  }
+
+  if (isProduction) {
+    if (!stripeSecretKey || !stripeWebhookSecret || !stripePriceProId || !stripePriceBusinessId) {
+      throw new Error("Production and staging require STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_PRO_ID, and STRIPE_PRICE_BUSINESS_ID.");
+    }
+    if (nodeEnv === "production" && !stripeSecretKey.startsWith("sk_live_")) {
+      throw new Error("Production requires a live Stripe secret key.");
+    }
+  }
+
+  const port = Number(source.PORT ?? 4000);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error("PORT must be an integer between 1 and 65535.");
+  }
+
+  const gracePeriodDays = Number(source.GRACE_PERIOD_DAYS ?? 7);
+  if (!Number.isInteger(gracePeriodDays) || gracePeriodDays < 1) {
+    throw new Error("GRACE_PERIOD_DAYS must be a positive integer.");
+  }
+
+  return {
+    port,
+    nodeEnv,
+    clientUrl,
+    databaseUrl,
+    jwtSecret,
+    jwtExpiresIn: source.JWT_EXPIRES_IN ?? "7d",
+    cookieName: source.COOKIE_NAME ?? "invoiceflow_token",
+    billingProvider,
+    gracePeriodDays,
+    stripeSecretKey,
+    stripeWebhookSecret,
+    stripePriceProId,
+    stripePriceBusinessId,
+    stripeBillingPortalConfigurationId,
+    emailProvider: (source.EMAIL_PROVIDER ?? "resend").toLowerCase(),
+    emailFrom: source.EMAIL_FROM ?? "InvoiceFlow <no-reply@invoiceflow.local>",
+    resendApiKey: source.RESEND_API_KEY ?? ""
+  };
+}
+
+export const env = loadEnv(process.env);
