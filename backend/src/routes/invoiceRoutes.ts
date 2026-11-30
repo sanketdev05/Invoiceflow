@@ -14,6 +14,7 @@ import {
   renderInvoicePdf
 } from "../services/invoiceDelivery.js";
 import { currencyCodeSchema } from "../utils/validation.js";
+import { getPaginationMetadata, paginationQuerySchema } from "../utils/pagination.js";
 
 const router = Router();
 const deliveryLeaseMs = 60_000;
@@ -162,45 +163,70 @@ const invoiceSchema = z.object({
 }).strict();
 const invoiceUpdateSchema = z.object({ dueDate: z.union([dateOnlySchema, z.null()]) }).strict();
 
-router.get("/", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
-  const invoices = await prisma.invoice.findMany({
-    where: { workspaceId: req.auth!.workspaceId },
-    include: { client: true },
-    orderBy: { createdAt: "desc" }
+export async function createInvoiceWithinEntitlementLimit(
+  workspaceId: string,
+  input: z.infer<typeof invoiceSchema>
+) {
+  return prisma.$transaction(async (transaction) => {
+    await transaction.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`${workspaceId}:invoice-limit`}, 0))`;
+
+    const entitlements = await getWorkspaceEntitlements(workspaceId, transaction);
+    if (entitlements.invoiceLimit !== null) {
+      const count = await transaction.invoice.count({ where: { workspaceId } });
+      if (count >= entitlements.invoiceLimit) return { kind: "limited" as const, entitlements };
+    }
+
+    const client = await transaction.client.findFirst({ where: { id: input.clientId, workspaceId } });
+    if (!client) return { kind: "client-not-found" as const };
+
+    const invoice = await transaction.invoice.create({
+      data: {
+        workspaceId,
+        clientId: input.clientId,
+        number: `INV-${randomUUID().slice(0, 8).toUpperCase()}`,
+        amountCents: input.amountCents,
+        currency: input.currency,
+        dueDate: input.dueDate ? toStoredDate(input.dueDate) : undefined,
+        notes: input.notes
+      },
+      include: { client: true }
+    });
+    return { kind: "created" as const, invoice };
   });
-  res.json({ invoices });
+}
+
+router.get("/", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
+  const { page, pageSize } = paginationQuerySchema.parse(req.query);
+  const where = { workspaceId: req.auth!.workspaceId };
+  const [invoices, totalItems, overdueCount] = await Promise.all([
+    prisma.invoice.findMany({
+      where,
+      include: { client: true },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      skip: (page - 1) * pageSize,
+      take: pageSize
+    }),
+    prisma.invoice.count({ where }),
+    prisma.invoice.count({ where: { ...where, status: "OVERDUE" } })
+  ]);
+  res.json({
+    invoices,
+    stats: { totalInvoices: totalItems, overdueInvoices: overdueCount },
+    pagination: getPaginationMetadata(page, pageSize, totalItems)
+  });
 }));
 
 router.post("/", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
   const input = invoiceSchema.parse(req.body);
-  const entitlements = await getWorkspaceEntitlements(req.auth!.workspaceId);
-
-  if (entitlements.invoiceLimit !== null) {
-    const count = await prisma.invoice.count({ where: { workspaceId: req.auth!.workspaceId } });
-    if (count >= entitlements.invoiceLimit) {
-      return res.status(403).json({
-        message: `Invoice limit reached for ${entitlements.planKey} plan (${entitlements.invoiceLimit}/month in plan definition; MVP uses total invoice count as stub limit). Upgrade to Pro for unlimited invoices.`,
-        planKey: entitlements.planKey
-      });
-    }
+  const result = await createInvoiceWithinEntitlementLimit(req.auth!.workspaceId, input);
+  if (result.kind === "limited") {
+    return res.status(403).json({
+      message: `Invoice limit reached for ${result.entitlements.planKey} plan (${result.entitlements.invoiceLimit}/month in plan definition; MVP uses total invoice count as stub limit). Upgrade to Pro for unlimited invoices.`,
+      planKey: result.entitlements.planKey
+    });
   }
-
-  const client = await prisma.client.findFirst({ where: { id: input.clientId, workspaceId: req.auth!.workspaceId } });
-  if (!client) return res.status(404).json({ message: "Client not found" });
-
-  const invoice = await prisma.invoice.create({
-    data: {
-      workspaceId: req.auth!.workspaceId,
-      clientId: input.clientId,
-      number: `INV-${randomUUID().slice(0, 8).toUpperCase()}`,
-      amountCents: input.amountCents,
-      currency: input.currency,
-      dueDate: input.dueDate ? toStoredDate(input.dueDate) : undefined,
-      notes: input.notes
-    },
-    include: { client: true }
-  });
-  res.status(201).json({ invoice });
+  if (result.kind === "client-not-found") return res.status(404).json({ message: "Client not found" });
+  res.status(201).json({ invoice: result.invoice });
 }));
 
 router.post("/:id/send", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {

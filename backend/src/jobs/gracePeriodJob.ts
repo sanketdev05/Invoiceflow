@@ -27,9 +27,20 @@ export async function enforceGracePeriods() {
 }
 
 export function startGracePeriodJob(intervalMs = 60_000) {
+  const activeRuns = new Set<Promise<void>>();
   const timer = setInterval(() => {
-    enforceGracePeriods().catch((err) => console.error("Grace period job failed", err));
+    let run: Promise<void>;
+    run = enforceGracePeriods()
+      .then(() => undefined)
+      .catch((err) => console.error("Grace period job failed", err))
+      .finally(() => activeRuns.delete(run));
+    activeRuns.add(run);
   }, intervalMs);
   timer.unref?.();
-  return timer;
+  return {
+    async stop() {
+      clearInterval(timer);
+      await Promise.all(activeRuns);
+    }
+  };
 }

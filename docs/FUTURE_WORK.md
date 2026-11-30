@@ -26,7 +26,7 @@ This document captures known gaps, constraints, and recommended next steps for I
 - Invoice delivery logs, bounce handling, and automated retry workflow
 - Billing-period-aware invoice metering
 - Production security hardening and observability
-- Comprehensive automated tests beyond the focused invoice-delivery and PostgreSQL integration coverage
+- Broad browser/E2E coverage; focused unit and PostgreSQL integration tests cover readiness/shutdown, auth throttling, webhook retry/concurrency, grace-period recovery ordering, invoice-limit concurrency, and invoice email retry caps
 
 ## Restrictions and guardrails
 
@@ -56,7 +56,7 @@ This document captures known gaps, constraints, and recommended next steps for I
 | Invoice template | Uses current workspace/client/invoice fields only | Cannot show issuer address, logo, tax, or payment instructions | Add invoice/business profile fields before expanding the PDF template |
 | Auth/security | No CSRF token/account lockout or full production hardening; auth rate limits are IP-based and fixed-window | Abuse/security gaps, including distributed attacks and shared-NAT effects | Add CSRF strategy as needed, audit logging, password reset flows, session-management UI, and deployment-specific trusted-proxy configuration |
 | Observability | Console logs only | Hard to debug production | Add structured logging, request IDs, error tracking, metrics |
-| Tests | Focused PostgreSQL integration coverage exists for workspace integrity and dashboard isolation | Billing lifecycle and most UI flows remain untested | Add integration/E2E tests for billing lifecycle and entitlements |
+| Tests | Focused PostgreSQL integration coverage includes workspace/dashboard isolation, auth and email limits, webhook retries/concurrency, grace-period recovery, and invoice-limit concurrency | Most browser/UI flows and provider integrations remain untested | Add focused integration/E2E tests for remaining billing lifecycle and entitlements flows |
 | Webhook processing | Minimal processing error handling | Failed events may need replay strategy | Persist processing errors/retries/dead-letter workflow |
 | Workspace collaboration | Users can own multiple private workspaces, but cannot share them | Product limitation | Add invitations, roles, and workspace membership model if team collaboration is required |
 | Accessibility | Basic focus/reduced-motion added; no full audit | Usability gaps | Run accessibility audit, keyboard/screen-reader checks |

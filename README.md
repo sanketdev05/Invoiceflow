@@ -9,8 +9,11 @@ InvoiceFlow is a SaaS billing-lifecycle MVP for freelancers/small businesses. Bi
 - **Stripe billing**: Hosted subscription checkout, Stripe-signed webhook verification, idempotent webhook processing, and Stripe billing portal for payment-method management.
 - **Subscription lifecycle**: Checkout/subscription events update paid entitlements; `invoice.payment_failed` immediately removes paid entitlements and starts a grace period; grace expiry cancels through Stripe; customer cancellation is immediate and downgrades to FREE after Stripe confirms.
 - **Feature gating**: Plan/status-based entitlements for analytics, branding, team/advanced features, and invoice limits.
+- **Clients and invoices**: Page-number list pagination (50 items by default, 100 maximum); client search is applied server-side.
+- **Analytics**: Database aggregates for summaries and full-workspace CSV exports streamed in bounded batches.
 - **Invoices**: Client-scoped invoice creation with due dates, editable due dates on unpaid invoices, generated PDF downloads, and confirmed Resend email delivery with PDF attachments.
 - **Notifications**: In-app notifications; subscription payment-failure email remains a stub.
+- **Operations**: Liveness and database-backed readiness endpoints; graceful shutdown stops the grace-period timer, drains HTTP requests, and disconnects Prisma.
 
 ## Stack
 
@@ -91,6 +94,9 @@ npm run dev
 
 - Frontend: http://localhost:5173
 - Backend: http://localhost:4000/api/health
+- Readiness: http://localhost:4000/api/ready
+
+The clients and invoices APIs accept `page` (starting at 1) and `pageSize` (default 50, maximum 100). Client listing also accepts a `search` query. Analytics CSV export includes the full workspace and fetches rows in batches of 500.
 
 ## Stripe test-mode setup
 
@@ -121,4 +127,5 @@ Invoice email delivery uses Resend. Set `EMAIL_PROVIDER=resend`, `RESEND_API_KEY
 - Stripe test-mode setup and webhook delivery are external prerequisites; no live Stripe transaction was performed by automated tests.
 - Production and staging startup require the Stripe secret, webhook signing secret, and both configured recurring Price IDs.
 - Login and registration use PostgreSQL-backed IP rate limits. Invoice email sending is limited to 20 new idempotency keys per workspace per rolling 24 hours; retries with the same key do not use another slot.
+- Run backend unit tests with `npm run test:security`, `npm run test:operations`, and `npm run test:invoice`. PostgreSQL integration tests (including auth throttling, webhook/grace-period races, and invoice-limit concurrency) must use only the dedicated local `invoiceflow_constraint_test` database; see [docs/PROJECT_OVERVIEW.md](docs/PROJECT_OVERVIEW.md).
 - No git commit/push was performed.

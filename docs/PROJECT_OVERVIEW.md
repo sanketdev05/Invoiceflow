@@ -42,9 +42,10 @@ It is intentionally an MVP: some capabilities are implemented as stubs or simpli
 - **Notifications**: in-app notifications; optional email stub on payment failure.
 - **Dashboard**: all-plan operational metrics, a currency-scoped 12-month paid-revenue chart, recent invoices, and first-run guidance.
 - **Currency handling**: Dashboard and gated Analytics totals are scoped to one selected currency; the app does not convert or sum different currencies together.
-- **Clients/Invoices**: create/list with due dates; due dates can be edited on unpaid invoices. Owners can record that a sent or overdue invoice was paid (this does not collect money). Invoice PDFs download directly and can be attached to a Resend email after recipient confirmation.
+- **Clients/Invoices**: create/list with page-number pagination (default 50, maximum 100); client search is server-side. Due dates can be edited on unpaid invoices. Owners can record that a sent or overdue invoice was paid (this does not collect money). Invoice PDFs download directly and can be attached to a Resend email after recipient confirmation.
 - **Input validation**: Zod request failures return structured 400 responses; invoice amount bounds match PostgreSQL `Int`, and invoice currencies are validated against supported ISO 4217 codes.
-- **Analytics**: currency-scoped financial summary and Business-plan invoice counts by status shown as a chart and table; CSV export gated by analytics feature.
+- **Analytics**: database aggregates provide the currency-scoped financial summary and Business-plan invoice counts by status shown as a chart and table; the analytics-gated CSV export streams the full workspace in batches of 500.
+- **Operations**: `/api/health` is a liveness check; `/api/ready` verifies database connectivity. SIGINT/SIGTERM stop the grace-period timer, close HTTP intake, and disconnect Prisma after active requests drain.
 
 ### Stubbed / simplified
 
@@ -115,6 +116,7 @@ npm run dev
 
 - Frontend: http://localhost:5173
 - Backend health: http://localhost:4000/api/health
+- Backend readiness: http://localhost:4000/api/ready
 
 ## Environment variables
 
@@ -156,8 +158,9 @@ Login and registration are limited per client IP using PostgreSQL-backed fixed w
 | `prisma:migrate`   | `prisma migrate dev`                      | Dev migration                                                                    |
 | `prisma:seed`      | `tsx prisma/seed.ts`                      | Seed plans                                                                       |
 | `db:setup`         | generate + migrate + seed                 | Full local DB setup                                                              |
-| `test:integration` | PostgreSQL integration tests              | Test workspace constraints/isolation, dashboard isolation, auth throttling, and invoice email limits |
+| `test:integration` | PostgreSQL integration tests              | Test workspace constraints/isolation, dashboard isolation, auth throttling, invoice email limits, webhook retries/concurrency, grace-period recovery, and invoice-limit concurrency |
 | `test:security`   | focused configuration/webhook security tests | Validate production config and Stripe webhook verification |
+| `test:operations` | `tsx --test tests/operations.test.ts`      | Test readiness and graceful shutdown without a database |
 
 ### Frontend
 
@@ -173,7 +176,7 @@ Configure Stripe test-mode secret/webhook secrets and recurring Price IDs as des
 
 ## PostgreSQL integration tests
 
-Use a dedicated local PostgreSQL database named `invoiceflow_constraint_test`. Set both `TEST_DATABASE_URL` and `DATABASE_URL` to that database, apply migrations with `npx prisma migrate deploy`, then run `npm run test:integration` from `backend/`. The integration tests cover workspace integrity/isolation, auth throttling, and invoice email limits; they refuse other database names and non-local hosts. Do not use a development or production database.
+Use a dedicated local PostgreSQL database named `invoiceflow_constraint_test`. Set both `TEST_DATABASE_URL` and `DATABASE_URL` to that exact connection URL, apply migrations with `npx prisma migrate deploy`, then run `npm run test:integration` from `backend/`. The integration tests cover workspace integrity/isolation, dashboard isolation, auth throttling, invoice email limits, webhook retry/concurrency, grace-period recovery races, and invoice-limit concurrency; they refuse other database names and non-local hosts. Do not use a development or production database.
 
 ## Verification
 

@@ -1,4 +1,6 @@
 ﻿import { Router } from "express";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { prisma } from "../lib/prisma.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { requireAuth, AuthedRequest } from "../middleware/auth.js";
@@ -15,28 +17,46 @@ router.get("/summary", requireAuth, asyncHandler(async (req: AuthedRequest, res)
     return res.status(403).json({ message: "Analytics is available on Pro and Business plans.", planKey: entitlements.planKey, locked: true });
   }
 
-  const invoices = await prisma.invoice.findMany({ where: { workspaceId: req.auth!.workspaceId } });
-  const currencies = Array.from(new Set(invoices.map((invoice) => invoice.currency.toLowerCase()))).sort();
+  const workspaceId = req.auth!.workspaceId;
+  const currencyRows = await prisma.invoice.findMany({
+    where: { workspaceId },
+    distinct: ["currency"],
+    select: { currency: true },
+    orderBy: { currency: "asc" }
+  });
+  const currencies = currencyRows.map(({ currency }) => currency.toLowerCase());
   if (requestedCurrency && !currencies.includes(requestedCurrency)) {
     return res.status(400).json({ message: "Currency is not available in this workspace" });
   }
   const currency = requestedCurrency ?? (currencies.includes("usd") ? "usd" : currencies[0] ?? "usd");
-  const currencyInvoices = invoices.filter((invoice) => invoice.currency.toLowerCase() === currency);
-  const totalRevenueCents = currencyInvoices.filter((i) => i.status === "PAID").reduce((sum, i) => sum + i.amountCents, 0);
-  const outstandingCents = currencyInvoices.filter((i) => i.status === "SENT" || i.status === "OVERDUE").reduce((sum, i) => sum + i.amountCents, 0);
-  const paidCount = invoices.filter((i) => i.status === "PAID").length;
+  const selectedCurrency = { equals: currency, mode: "insensitive" as const };
+  const [revenue, outstanding, paidCount, invoiceCount, statusGroups] = await Promise.all([
+    prisma.invoice.aggregate({
+      where: { workspaceId, currency: selectedCurrency, status: "PAID" },
+      _sum: { amountCents: true }
+    }),
+    prisma.invoice.aggregate({
+      where: { workspaceId, currency: selectedCurrency, status: { in: ["SENT", "OVERDUE"] } },
+      _sum: { amountCents: true }
+    }),
+    prisma.invoice.count({ where: { workspaceId, status: "PAID" } }),
+    prisma.invoice.count({ where: { workspaceId } }),
+    entitlements.features.advancedAnalytics
+      ? prisma.invoice.groupBy({ by: ["status"], where: { workspaceId }, _count: { _all: true } })
+      : Promise.resolve([])
+  ]);
 
   res.json({
     currencies,
     summary: {
-      totalRevenueCents,
-      outstandingCents,
+      totalRevenueCents: revenue._sum.amountCents ?? 0,
+      outstandingCents: outstanding._sum.amountCents ?? 0,
       paidCount,
-      invoiceCount: invoices.length,
+      invoiceCount,
       currency
     },
     advanced: entitlements.features.advancedAnalytics ? {
-      byStatus: invoices.reduce<Record<string, number>>((acc, i) => { acc[i.status] = (acc[i.status] ?? 0) + 1; return acc; }, {})
+      byStatus: Object.fromEntries(statusGroups.map(({ status, _count }) => [status, _count._all]))
     } : null
   });
 }));
@@ -46,14 +66,55 @@ function escapeCsv(value: string | number) {
   return /[",\n\r]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
 }
 
+const exportBatchSize = 500;
+const exportHeader = "invoice_number,client,email,amount_cents,currency,status,issued_at";
+
+async function* invoiceCsvRows(workspaceId: string): AsyncGenerator<string> {
+  let cursor: { id: string } | undefined;
+  while (true) {
+    const invoices = await prisma.invoice.findMany({
+      where: { workspaceId },
+      select: {
+        id: true,
+        number: true,
+        amountCents: true,
+        currency: true,
+        status: true,
+        issuedAt: true,
+        client: { select: { name: true, email: true } }
+      },
+      orderBy: { id: "asc" },
+      take: exportBatchSize,
+      ...(cursor ? { cursor, skip: 1 } : {})
+    });
+    if (!invoices.length) return;
+    for (const invoice of invoices) {
+      const row = [
+        invoice.number,
+        invoice.client.name,
+        invoice.client.email,
+        invoice.amountCents,
+        invoice.currency,
+        invoice.status,
+        invoice.issuedAt.toISOString()
+      ].map(escapeCsv).join(",");
+      yield `${row}\n`;
+    }
+    if (invoices.length < exportBatchSize) return;
+    const lastInvoice = invoices[invoices.length - 1];
+    if (!lastInvoice) return;
+    cursor = { id: lastInvoice.id };
+  }
+}
+
 router.get("/export", requireAuth, requireFeature("analytics"), asyncHandler(async (req: AuthedRequest, res) => {
-  const invoices = await prisma.invoice.findMany({ where: { workspaceId: req.auth!.workspaceId }, include: { client: true } });
-  const header = "invoice_number,client,email,amount_cents,currency,status,issued_at";
-  const rows = invoices.map((i) => [i.number, i.client.name, i.client.email, i.amountCents, i.currency, i.status, i.issuedAt.toISOString()].map(escapeCsv).join(","));
-  const csv = [header, ...rows].join("\n");
   res.setHeader("Content-Type", "text/csv");
   res.setHeader("Content-Disposition", "attachment; filename=invoiceflow-report.csv");
-  res.send(csv);
+  const rows = async function* () {
+    yield `${exportHeader}\n`;
+    yield* invoiceCsvRows(req.auth!.workspaceId);
+  };
+  await pipeline(Readable.from(rows()), res);
 }));
 
 export default router;

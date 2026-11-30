@@ -22,12 +22,11 @@ function assertLocalTestDatabase(value: string | undefined, variable: string) {
   if (!["localhost", "127.0.0.1", "::1"].includes(hostname)) {
     throw new Error(`${variable} must use a local PostgreSQL server.`);
   }
-  return parsed;
 }
 
-const testDatabase = assertLocalTestDatabase(testDatabaseUrl, "TEST_DATABASE_URL");
-const applicationDatabase = assertLocalTestDatabase(applicationDatabaseUrl, "DATABASE_URL");
-if (testDatabase.host !== applicationDatabase.host || testDatabase.pathname !== applicationDatabase.pathname) {
+assertLocalTestDatabase(testDatabaseUrl, "TEST_DATABASE_URL");
+assertLocalTestDatabase(applicationDatabaseUrl, "DATABASE_URL");
+if (testDatabaseUrl !== applicationDatabaseUrl) {
   throw new Error("DATABASE_URL and TEST_DATABASE_URL must point to the same dedicated local test database.");
 }
 
@@ -271,6 +270,41 @@ test("workspace login, switching, creation, and dashboard data remain owner-scop
   });
   assert.equal(invalidClient.status, 400);
 
+  const pagedClientsResponse = await fetch(
+    `${baseUrl}/api/clients?page=1&pageSize=1&search=${encodeURIComponent("First client")}`,
+    { headers: { cookie } }
+  );
+  assert.equal(pagedClientsResponse.status, 200);
+  const pagedClients = await pagedClientsResponse.json() as {
+    clients: { id: string }[];
+    pagination: { page: number; pageSize: number; totalItems: number; totalPages: number };
+  };
+  assert.equal(pagedClients.clients.length, 1);
+  assert.equal(pagedClients.clients[0]?.id, firstClient.id);
+  assert.deepEqual(pagedClients.pagination, {
+    page: 1,
+    pageSize: 1,
+    totalItems: 1,
+    totalPages: 1,
+    hasPreviousPage: false,
+    hasNextPage: false
+  });
+
+  const pagedInvoicesResponse = await fetch(`${baseUrl}/api/invoices?page=2&pageSize=2`, { headers: { cookie } });
+  assert.equal(pagedInvoicesResponse.status, 200);
+  const pagedInvoices = await pagedInvoicesResponse.json() as {
+    invoices: { workspaceId: string }[];
+    stats: { totalInvoices: number; overdueInvoices: number };
+    pagination: { page: number; pageSize: number; totalItems: number; totalPages: number };
+  };
+  assert.equal(pagedInvoices.invoices.length, 2);
+  assert.ok(pagedInvoices.invoices.every(({ workspaceId }) => workspaceId === firstWorkspace.id));
+  assert.deepEqual(pagedInvoices.stats, { totalInvoices: 5, overdueInvoices: 1 });
+  assert.equal(pagedInvoices.pagination.page, 2);
+  assert.equal(pagedInvoices.pagination.pageSize, 2);
+  assert.equal(pagedInvoices.pagination.totalItems, 5);
+  assert.equal(pagedInvoices.pagination.totalPages, 3);
+
   const firstDashboardResponse = await fetch(`${baseUrl}/api/dashboard`, { headers: { cookie } });
   assert.equal(firstDashboardResponse.status, 200);
   const firstDashboard = await firstDashboardResponse.json() as {
@@ -298,6 +332,14 @@ test("workspace login, switching, creation, and dashboard data remain owner-scop
   assert.equal(analyticsUsd.summary.currency, "usd");
   assert.equal(analyticsUsd.summary.totalRevenueCents, 15000);
   assert.equal(analyticsUsd.summary.outstandingCents, 4000);
+
+  const exportResponse = await fetch(`${baseUrl}/api/analytics/export`, { headers: { cookie } });
+  assert.equal(exportResponse.status, 200);
+  assert.match(exportResponse.headers.get("content-type") ?? "", /text\/csv/);
+  const exportCsv = await exportResponse.text();
+  assert.ok(exportCsv.startsWith("invoice_number,client,email,amount_cents,currency,status,issued_at\n"));
+  assert.ok(exportCsv.includes(`DRAFT-${suffix}`));
+  assert.ok(!exportCsv.includes(`SECOND-PAID-${suffix}`));
 
   const euroDashboardResponse = await fetch(`${baseUrl}/api/dashboard?currency=eur`, { headers: { cookie } });
   const euroDashboard = await euroDashboardResponse.json() as {

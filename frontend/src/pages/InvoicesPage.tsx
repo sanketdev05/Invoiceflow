@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api/client";
 import { formatDateOnly, formatMoney } from "../utils/format";
+import { PaginationControls, PaginationInfo } from "../components/PaginationControls";
 
 type Client = { id: string; name: string; email: string };
 type Invoice = {
@@ -17,6 +18,25 @@ type Invoice = {
 export default function InvoicesPage() {
   const [clients, setClients] = useState<Client[]>([]);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [invoicePagination, setInvoicePagination] = useState<PaginationInfo>({
+    page: 1,
+    pageSize: 50,
+    totalItems: 0,
+    totalPages: 0,
+    hasPreviousPage: false,
+    hasNextPage: false
+  });
+  const [clientPagination, setClientPagination] = useState<PaginationInfo>({
+    page: 1,
+    pageSize: 50,
+    totalItems: 0,
+    totalPages: 0,
+    hasPreviousPage: false,
+    hasNextPage: false
+  });
+  const [invoiceStats, setInvoiceStats] = useState({ totalInvoices: 0, overdueInvoices: 0 });
+  const [clientSearchInput, setClientSearchInput] = useState("");
+  const [clientSearch, setClientSearch] = useState("");
   const [clientId, setClientId] = useState("");
   const [amount, setAmount] = useState("100");
   const [dueDate, setDueDate] = useState("");
@@ -26,15 +46,30 @@ export default function InvoicesPage() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
-  const load = async () => {
+  const load = async (
+    invoicePage = invoicePagination.page,
+    clientPage = clientPagination.page,
+    clientSearchValue = clientSearch
+  ) => {
     try {
+      const clientQuery = new URLSearchParams({ page: String(clientPage), pageSize: String(clientPagination.pageSize) });
+      if (clientSearchValue) clientQuery.set("search", clientSearchValue);
+      const invoiceQuery = new URLSearchParams({ page: String(invoicePage), pageSize: String(invoicePagination.pageSize) });
       const [clientResponse, invoiceResponse] = await Promise.all([
-        api<{ clients: Client[] }>("/api/clients"),
-        api<{ invoices: Invoice[] }>("/api/invoices")
+        api<{ clients: Client[]; pagination: PaginationInfo }>(`/api/clients?${clientQuery}`),
+        api<{ invoices: Invoice[]; pagination: PaginationInfo; stats: typeof invoiceStats }>(`/api/invoices?${invoiceQuery}`)
       ]);
-      setClients(clientResponse.clients || []);
-      setInvoices(invoiceResponse.invoices || []);
-      setClientId((current) => current || clientResponse.clients?.[0]?.id || "");
+      setClients(clientResponse.clients);
+      setClientPagination(clientResponse.pagination);
+      setClientSearch(clientSearchValue);
+      setInvoices(invoiceResponse.invoices);
+      setInvoicePagination(invoiceResponse.pagination);
+      setInvoiceStats(invoiceResponse.stats);
+      setClientId((current) => (
+        clientResponse.clients.some((client) => client.id === current)
+          ? current
+          : clientResponse.clients[0]?.id || ""
+      ));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load invoices");
     }
@@ -58,7 +93,7 @@ export default function InvoicesPage() {
       });
       setMessage("Invoice created.");
       setDueDate("");
-      await load();
+      await load(1);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create invoice");
     }
@@ -225,11 +260,34 @@ export default function InvoicesPage() {
           ) : (
             <form className="stack" onSubmit={(event) => void create(event)}>
               <label className="field">
+                <span>Find a client</span>
+                <input
+                  type="search"
+                  value={clientSearchInput}
+                  onChange={(event) => setClientSearchInput(event.target.value)}
+                  placeholder="Search by name, email, or company"
+                />
+              </label>
+              <button
+                type="button"
+                className="btn secondary"
+                onClick={() => void load(invoicePagination.page, 1, clientSearchInput)}
+              >
+                Search clients
+              </button>
+              <label className="field">
                 <span>Client</span>
                 <select value={clientId} onChange={(event) => setClientId(event.target.value)} required>
-                  {clients.map((client) => <option key={client.id} value={client.id}>{client.name}</option>)}
+                  {clients.length === 0
+                    ? <option value="">No matching clients</option>
+                    : clients.map((client) => <option key={client.id} value={client.id}>{client.name}</option>)}
                 </select>
               </label>
+              <PaginationControls
+                pagination={clientPagination}
+                label="matching clients"
+                onPageChange={(page) => void load(invoicePagination.page, page)}
+              />
               <label className="field"><span>Amount (USD)</span><input type="number" min="1" step="1" value={amount} onChange={(event) => setAmount(event.target.value)} required /></label>
               <label className="field"><span>Due date <span className="muted">(optional)</span></span><input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} /></label>
               <button className="btn" disabled={!clientId}>Create invoice</button>
@@ -243,8 +301,8 @@ export default function InvoicesPage() {
         <section className="card stack">
           <div><h3>Invoice overview</h3><p className="muted">Invoices are scoped to this workspace.</p></div>
           <div className="invoice-overview-stats">
-            <div><strong>{invoices.length}</strong><span className="muted">Total invoices</span></div>
-            <div><strong>{invoices.filter((invoice) => invoice.status === "OVERDUE").length}</strong><span className="muted">Overdue</span></div>
+            <div><strong>{invoiceStats.totalInvoices}</strong><span className="muted">Total invoices</span></div>
+            <div><strong>{invoiceStats.overdueInvoices}</strong><span className="muted">Overdue</span></div>
           </div>
         </section>
       </div>
@@ -296,6 +354,11 @@ export default function InvoicesPage() {
           ))}
           {invoices.length === 0 && <div className="empty-state">Your invoices will appear here after you create one.</div>}
         </div>
+        <PaginationControls
+          pagination={invoicePagination}
+          label="invoices"
+          onPageChange={(page) => void load(page)}
+        />
       </section>
     </div>
   );

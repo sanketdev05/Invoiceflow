@@ -1,4 +1,4 @@
-﻿import { SubscriptionStatus } from "@prisma/client";
+import { Prisma, SubscriptionStatus } from "@prisma/client";
 import { prisma } from "../lib/prisma.js";
 
 export interface Entitlements {
@@ -27,8 +27,13 @@ const FREE_ENTITLEMENTS: Entitlements = {
   }
 };
 
-export async function getWorkspaceEntitlements(workspaceId: string): Promise<Entitlements> {
-  const subscription = await prisma.subscription.findUnique({
+type EntitlementStore = Pick<Prisma.TransactionClient, "subscription">;
+
+export async function getWorkspaceEntitlements(
+  workspaceId: string,
+  database: EntitlementStore = prisma
+): Promise<Entitlements> {
+  const subscription = await database.subscription.findUnique({
     where: { workspaceId },
     include: { plan: true }
   });

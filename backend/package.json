@@ -12,7 +12,8 @@
     "prisma:seed": "tsx prisma/seed.ts",
     "db:setup": "prisma generate && prisma migrate dev && npm run prisma:seed",
     "test:security": "tsx --test tests/security-controls.test.ts tests/stripe-billing.test.ts tests/api-validation.test.ts",
-    "test:integration": "tsx --test tests/invoice-workspace.integration.test.ts tests/workspace-dashboard.integration.test.ts tests/security-rate-limits.integration.test.ts",
+    "test:operations": "tsx --test tests/operations.test.ts",
+    "test:integration": "tsx --test tests/invoice-workspace.integration.test.ts tests/workspace-dashboard.integration.test.ts tests/security-rate-limits.integration.test.ts tests/operations.integration.test.ts",
     "test:invoice": "tsx --test tests/invoice-document.test.ts"
   },
   "dependencies": {

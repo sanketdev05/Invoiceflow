@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import { once } from "node:events";
 import { after, test } from "node:test";
 import express from "express";
+import { createApp } from "../src/app.js";
 import { prisma } from "../src/lib/prisma.js";
 import { createRateLimit } from "../src/middleware/rateLimit.js";
 import { reserveInvoiceEmailAttempt } from "../src/routes/invoiceRoutes.js";
@@ -63,6 +64,49 @@ test("PostgreSQL rate limits concurrent requests across a shared client IP", asy
 
   const bucket = await prisma.rateLimitBucket.findFirst({ where: { scope: rateLimitScope } });
   assert.equal(bucket?.count, 5);
+});
+
+test("login and registration endpoints enforce their per-IP limits", async () => {
+  const app = createApp();
+  app.set("trust proxy", true);
+  const authServer = app.listen(0, "127.0.0.1");
+  await once(authServer, "listening");
+  const address = authServer.address();
+  if (!address || typeof address === "string") throw new Error("Auth test server has no TCP address.");
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+  const randomIp = randomUUID().replace(/-/g, "");
+  const clientIp = `198.18.${Number.parseInt(randomIp.slice(0, 2), 16)}.${Number.parseInt(randomIp.slice(2, 4), 16)}`;
+  const clientKey = createHash("sha256").update(clientIp).digest("hex");
+  const scopes = ["auth:login", "auth:register"];
+  const headers = { "content-type": "application/json", "x-forwarded-for": clientIp };
+
+  await prisma.rateLimitBucket.deleteMany({ where: { scope: { in: scopes }, clientKey } });
+  try {
+    const loginResponses = await Promise.all(
+      Array.from({ length: 11 }, () => fetch(`${baseUrl}/api/auth/login`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ email: `nobody-${randomUUID()}@example.test`, password: "wrong-password" })
+      }))
+    );
+    assert.equal(loginResponses.filter((response) => response.status === 401).length, 10);
+    assert.equal(loginResponses.filter((response) => response.status === 429).length, 1);
+
+    const registrationResponses = await Promise.all(
+      Array.from({ length: 6 }, () => fetch(`${baseUrl}/api/auth/register`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({})
+      }))
+    );
+    assert.equal(registrationResponses.filter((response) => response.status === 400).length, 5);
+    assert.equal(registrationResponses.filter((response) => response.status === 429).length, 1);
+  } finally {
+    await new Promise<void>((resolve, reject) => {
+      authServer.close((error) => error ? reject(error) : resolve());
+    });
+    await prisma.rateLimitBucket.deleteMany({ where: { scope: { in: scopes }, clientKey } });
+  }
 });
 
 test("invoice email cap is atomic and same-key retries do not consume additional slots", async () => {

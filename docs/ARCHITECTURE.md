@@ -97,6 +97,13 @@ PostgreSQL
 - Dashboard and gated Analytics financial totals, plus the twelve-month paid-revenue series, use the selected invoice currency; no currency conversion or cross-currency total is performed.
 - Monthly collected revenue is grouped by `paidAt`. Full Analytics and CSV export remain plan-gated.
 
+### Paginated lists and analytics
+
+- Client and invoice lists use page-number pagination: `page` defaults to 1 (maximum 10,000) and `pageSize` defaults to 50 (maximum 100). Responses include `pagination` metadata.
+- Client listing accepts a bounded `search` query applied to name, email, and company.
+- Invoice list responses also include workspace-wide invoice and overdue counts.
+- Analytics summaries use database aggregates and grouped status counts; the CSV export streams the full workspace in ordered batches of 500.
+
 ### 2. Stripe Checkout
 
 1. Authenticated user selects PRO/BUSINESS in Billing page.
@@ -161,11 +168,11 @@ PostgreSQL
 - `POST /api/webhooks/billing` (raw body, signature verified, idempotent)
 
 ### Clients
-- `GET /api/clients`
+- `GET /api/clients?page=1&pageSize=50&search=...` (returns `clients` and pagination metadata)
 - `POST /api/clients`
 
 ### Invoices
-- `GET /api/invoices`
+- `GET /api/invoices?page=1&pageSize=50` (returns `invoices`, workspace stats, and pagination metadata)
 - `POST /api/invoices`
 - `PATCH /api/invoices/:id` (update due date for unpaid invoices)
 - `POST /api/invoices/:id/send` (Resend email with generated PDF attachment; requires a UUID `Idempotency-Key` header and configured sender/API key)
@@ -182,14 +189,17 @@ PostgreSQL
 
 ### Health
 - `GET /api/health`
+- `GET /api/ready` (checks database connectivity; returns 503 when unavailable)
+
+On SIGINT/SIGTERM, the process stops the grace-period timer, closes the HTTP server to new requests while active requests drain, then disconnects Prisma.
 
 ## Frontend UX structure
 
 - **AuthPage**: login/register.
 - **DashboardPage**: greeting and actions, first-run steps, business metrics, currency-scoped revenue chart, recent invoices, and compact plan usage.
 - **BillingPage**: plans, Stripe Checkout, payment-method management, immediate cancellation, notifications.
-- **ClientsPage**: basic client create/list.
-- **InvoicesPage**: create invoices with due dates, edit due dates on unpaid invoices, download PDFs, and send confirmed Resend emails with PDF attachments.
+- **ClientsPage**: create/search clients and navigate server-paginated results.
+- **InvoicesPage**: create invoices with due dates, navigate paginated results, search the client selector, edit due dates on unpaid invoices, download PDFs, and send confirmed Resend emails with PDF attachments.
 - **AnalyticsPage**: gated summary/export; Business-plan status counts are presented as a chart and table, not raw JSON.
 
 ## Responsiveness

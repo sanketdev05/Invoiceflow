@@ -5,7 +5,10 @@ import { ZodError } from "zod";
 type HttpError = Error & { status?: number; statusCode?: number };
 
 export function errorHandler(err: unknown, _req: Request, res: Response, _next: NextFunction) {
-  if (res.headersSent) return;
+  if (res.headersSent) {
+    console.error(err);
+    return;
+  }
 
   if (err instanceof ZodError) {
     return res.status(400).json({

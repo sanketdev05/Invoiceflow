@@ -156,3 +156,13 @@ The user requested shared client-error handling for invalid inputs, transactiona
 - Zod errors return structured HTTP 400 responses. Schemas trim and bound user-controlled values, enforce Prisma `Int` limits for invoice amounts, and validate invoice currencies against supported ISO 4217 codes.
 - Prisma unique conflicts return 409 and missing-record errors return 404 from the shared error handler.
 - An additive `AuthSession` migration is included. It has not been applied to any database in this implementation.
+
+## Scaling and operations
+
+The user selected page-number pagination (`page` starts at 1; default `pageSize` 50; maximum 100) and full-workspace CSV exports streamed in bounded batches.
+
+- Client and invoice list endpoints paginate in PostgreSQL and return page metadata; client search is applied server-side.
+- Analytics summaries use database aggregates/grouping rather than materializing all invoices. CSV export fetches ordered batches of 500.
+- `/api/ready` checks database connectivity independently of the liveness endpoint `/api/health`.
+- SIGINT/SIGTERM stop the grace-period timer, close the HTTP server and drain active requests, then disconnect Prisma.
+- Invoice-limit checks, webhook processing, and grace-period cancellation use PostgreSQL transactions/locks to serialize concurrent operations. PostgreSQL integration tests require the dedicated local `invoiceflow_constraint_test` database.

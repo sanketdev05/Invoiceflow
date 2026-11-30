@@ -206,8 +206,17 @@ export async function createBillingPortalSession(workspaceId: string) {
   );
 }
 
-export async function recordWebhookEvent(provider: BillingProvider, event: NormalizedBillingEvent) {
-  const existing = await prisma.webhookEvent.findUnique({
+type WebhookEventStore = Pick<Prisma.TransactionClient, "webhookEvent">;
+type WebhookIdentityStore = Pick<Prisma.TransactionClient, "billingCustomer" | "subscription">;
+type WorkspaceStore = Pick<Prisma.TransactionClient, "workspace">;
+type DowngradeStore = Pick<Prisma.TransactionClient, "plan" | "subscription" | "workspace" | "notification">;
+
+export async function recordWebhookEvent(
+  provider: BillingProvider,
+  event: NormalizedBillingEvent,
+  database: WebhookEventStore = prisma
+) {
+  const existing = await database.webhookEvent.findUnique({
     where: { provider_externalId: { provider, externalId: event.id } }
   });
   if (existing?.processedAt) {
@@ -215,7 +224,7 @@ export async function recordWebhookEvent(provider: BillingProvider, event: Norma
   }
 
   const payload = event as unknown as Prisma.InputJsonValue;
-  const record = await prisma.webhookEvent.upsert({
+  const record = await database.webhookEvent.upsert({
     where: { provider_externalId: { provider, externalId: event.id } },
     update: { type: event.type, payload },
     create: { provider, externalId: event.id, type: event.type, payload }
@@ -285,13 +294,17 @@ export function assertWebhookIdentity(
   }
 }
 
-async function validateStoredWebhookIdentity(provider: BillingProvider, event: NormalizedBillingEvent) {
+async function validateStoredWebhookIdentity(
+  provider: BillingProvider,
+  event: NormalizedBillingEvent,
+  database: WebhookIdentityStore = prisma
+) {
   const { customerId, subscriptionId, workspaceId } = event.data;
   if (!customerId || !subscriptionId || !workspaceId) {
     throw new InvalidWebhookEventError("Webhook event is missing valid billing identity.");
   }
   const [customer, subscription] = await Promise.all([
-    prisma.billingCustomer.findUnique({
+    database.billingCustomer.findUnique({
       where: {
         provider_providerCustomerId: {
           provider,
@@ -300,8 +313,8 @@ async function validateStoredWebhookIdentity(provider: BillingProvider, event: N
       }
     }),
     event.type === "checkout.session.completed"
-      ? prisma.subscription.findUnique({ where: { workspaceId }, include: { plan: true } })
-      : prisma.subscription.findUnique({
+      ? database.subscription.findUnique({ where: { workspaceId }, include: { plan: true } })
+      : database.subscription.findUnique({
         where: { providerSubscriptionId: subscriptionId },
         include: { plan: true }
       })
@@ -309,8 +322,8 @@ async function validateStoredWebhookIdentity(provider: BillingProvider, event: N
   assertWebhookIdentity(provider, event, customer, subscription);
 }
 
-async function getWorkspaceOwner(workspaceId: string) {
-  const workspace = await prisma.workspace.findUnique({ where: { id: workspaceId }, include: { owner: true } });
+async function getWorkspaceOwner(workspaceId: string, database: WorkspaceStore = prisma) {
+  const workspace = await database.workspace.findUnique({ where: { id: workspaceId }, include: { owner: true } });
   if (!workspace) throw new Error(`Workspace not found: ${workspaceId}`);
   return workspace.owner;
 }
@@ -320,17 +333,24 @@ async function downgradeToFree(
   providerSubscriptionId: string,
   eventAt: Date,
   message: string,
-  metadata: Prisma.InputJsonValue
+  metadata: Prisma.InputJsonValue,
+  database: DowngradeStore = prisma,
+  expectedGracePeriodAt?: Date
 ) {
-  const freePlan = await prisma.plan.findUnique({ where: { key: "FREE" } });
+  const freePlan = await database.plan.findUnique({ where: { key: "FREE" } });
   if (!freePlan) throw new Error("FREE plan not seeded");
 
-  const updated = await prisma.subscription.updateMany({
+  const updated = await database.subscription.updateMany({
     where: {
       workspaceId,
       provider: BillingProvider.STRIPE,
       providerSubscriptionId,
-      status: { not: SubscriptionStatus.CANCELED }
+      ...(expectedGracePeriodAt
+        ? {
+          status: SubscriptionStatus.PAST_DUE,
+          gracePeriodEndsAt: { lte: expectedGracePeriodAt }
+        }
+        : { status: { not: SubscriptionStatus.CANCELED } })
     },
     data: {
       planId: freePlan.id,
@@ -343,14 +363,14 @@ async function downgradeToFree(
   });
 
   if (updated.count) {
-    const owner = await getWorkspaceOwner(workspaceId);
+    const owner = await getWorkspaceOwner(workspaceId, database);
     await createNotification({
       userId: owner.id,
       type: NotificationType.SUBSCRIPTION_CANCELED,
       title: "Subscription canceled",
       message,
       metadata
-    });
+    }, database);
   }
   return updated.count > 0;
 }
@@ -382,156 +402,183 @@ export async function cancelWorkspaceSubscription(workspaceId: string) {
 export async function cancelPastDueSubscription(
   workspaceId: string,
   subscriptionId: string,
-  providerSubscriptionId: string | null
+  providerSubscriptionId: string | null,
+  cancelProviderSubscription: (id: string) => Promise<void> = (id) => getBillingProvider().cancelSubscription(id)
 ) {
   if (!providerSubscriptionId) {
     throw new Error(`Past-due Stripe subscription ${subscriptionId} has no provider subscription ID.`);
   }
-  await getBillingProvider().cancelSubscription(providerSubscriptionId);
-  return downgradeToFree(
-    workspaceId,
-    providerSubscriptionId,
-    new Date(),
-    "Your grace period ended and the subscription was canceled. Your account is now on the Free plan.",
-    { source: "grace_period_expired", subscriptionId }
-  );
+  return prisma.$transaction(async (transaction) => {
+    await transaction.$queryRaw`SELECT "id" FROM "Subscription" WHERE "id" = ${subscriptionId} FOR UPDATE`;
+    const subscription = await transaction.subscription.findUnique({ where: { id: subscriptionId } });
+    const now = new Date();
+    if (
+      !subscription
+      || subscription.workspaceId !== workspaceId
+      || subscription.provider !== BillingProvider.STRIPE
+      || subscription.providerSubscriptionId !== providerSubscriptionId
+      || subscription.status !== SubscriptionStatus.PAST_DUE
+      || !subscription.gracePeriodEndsAt
+      || subscription.gracePeriodEndsAt > now
+    ) {
+      return false;
+    }
+
+    await cancelProviderSubscription(providerSubscriptionId);
+    return downgradeToFree(
+      workspaceId,
+      providerSubscriptionId,
+      now,
+      "Your grace period ended and the subscription was canceled. Your account is now on the Free plan.",
+      { source: "grace_period_expired", subscriptionId },
+      transaction,
+      now
+    );
+  });
 }
 
 export async function processNormalizedEvent(provider: BillingProvider, event: NormalizedBillingEvent) {
-  const existing = await prisma.webhookEvent.findUnique({
-    where: { provider_externalId: { provider, externalId: event.id } }
-  });
-  if (existing?.processedAt) return { status: "duplicate" as const };
+  return prisma.$transaction(async (transaction) => {
+    await transaction.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`${provider}:${event.id}`}, 0))`;
 
-  await validateStoredWebhookIdentity(provider, event);
-  const { duplicate } = await recordWebhookEvent(provider, event);
-  if (duplicate) return { status: "duplicate" as const };
-
-  const workspaceId = event.data.workspaceId;
-  const subscriptionId = event.data.subscriptionId;
-  if (!workspaceId || !subscriptionId) throw new Error("Webhook event missing billing identity");
-
-  const eventAt = new Date(event.createdAt);
-  const current = await prisma.subscription.findUnique({ where: { workspaceId }, include: { plan: true } });
-  if (!current) throw new WebhookRecordsNotReadyError("Workspace subscription is not available yet.");
-  if (current.lastProviderEventAt && eventAt < current.lastProviderEventAt) {
-    await prisma.webhookEvent.update({
-      where: { provider_externalId: { provider, externalId: event.id } },
-      data: { processedAt: new Date(), processingError: null }
+    const existing = await transaction.webhookEvent.findUnique({
+      where: { provider_externalId: { provider, externalId: event.id } }
     });
-    return { status: "processed" as const };
-  }
+    if (existing?.processedAt) return { status: "duplicate" as const };
 
-  const owner = await getWorkspaceOwner(workspaceId);
-  const planKey = event.data.planKey;
-  if (!planKey) throw new InvalidWebhookEventError("Webhook event is missing a plan.");
-  const plan = await prisma.plan.findUnique({ where: { key: planKey } });
-  if (!plan) throw new Error(`Plan not found: ${planKey}`);
-  const eventStatus = event.data.status;
+    await validateStoredWebhookIdentity(provider, event, transaction);
+    const { duplicate } = await recordWebhookEvent(provider, event, transaction);
+    if (duplicate) return { status: "duplicate" as const };
 
-  if (
-    event.type === "checkout.session.completed"
-    || event.type === "customer.subscription.updated"
-  ) {
-    if (!eventStatus) throw new InvalidWebhookEventError("Subscription event is missing a status.");
-    if (
-      eventStatus === SubscriptionStatus.ACTIVE
-      || eventStatus === SubscriptionStatus.TRIALING
-      || eventStatus === SubscriptionStatus.INCOMPLETE
-    ) {
-      const shouldNotify = eventStatus !== SubscriptionStatus.INCOMPLETE
-        && (current.status !== eventStatus || current.planId !== plan.id);
-      await prisma.subscription.update({
-        where: { workspaceId },
-        data: {
-          planId: plan.id,
-          status: eventStatus,
-          provider,
-          providerSubscriptionId: subscriptionId,
-          ...(event.data.checkoutId ? { providerCheckoutId: event.data.checkoutId } : {}),
-          currentPeriodStart: event.data.currentPeriodStart ? new Date(event.data.currentPeriodStart) : undefined,
-          currentPeriodEnd: event.data.currentPeriodEnd ? new Date(event.data.currentPeriodEnd) : undefined,
-          gracePeriodEndsAt: null,
-          canceledAt: null,
-          cancelAtPeriodEnd: event.data.cancelAtPeriodEnd ?? false,
-          lastPaymentError: null,
-          lastProviderEventAt: eventAt
-        }
+    const workspaceId = event.data.workspaceId;
+    const subscriptionId = event.data.subscriptionId;
+    if (!workspaceId || !subscriptionId) throw new Error("Webhook event missing billing identity");
+
+    await transaction.$queryRaw`SELECT "id" FROM "Subscription" WHERE "workspaceId" = ${workspaceId} FOR UPDATE`;
+    const eventAt = new Date(event.createdAt);
+    const current = await transaction.subscription.findUnique({ where: { workspaceId }, include: { plan: true } });
+    if (!current) throw new WebhookRecordsNotReadyError("Workspace subscription is not available yet.");
+    if (current.lastProviderEventAt && eventAt < current.lastProviderEventAt) {
+      await transaction.webhookEvent.update({
+        where: { provider_externalId: { provider, externalId: event.id } },
+        data: { processedAt: new Date(), processingError: null }
       });
-      if (shouldNotify) {
-        await createNotification({
-          userId: owner.id,
-          type: NotificationType.SUBSCRIPTION_ACTIVE,
-          title: "Subscription active",
-          message: `Your ${plan.name} plan is active.`,
-          metadata: { eventType: event.type, planKey: plan.key }
+      return { status: "processed" as const };
+    }
+
+    const owner = await getWorkspaceOwner(workspaceId, transaction);
+    const planKey = event.data.planKey;
+    if (!planKey) throw new InvalidWebhookEventError("Webhook event is missing a plan.");
+    const plan = await transaction.plan.findUnique({ where: { key: planKey } });
+    if (!plan) throw new Error(`Plan not found: ${planKey}`);
+    const eventStatus = event.data.status;
+
+    if (
+      event.type === "checkout.session.completed"
+      || event.type === "customer.subscription.updated"
+    ) {
+      if (!eventStatus) throw new InvalidWebhookEventError("Subscription event is missing a status.");
+      if (
+        eventStatus === SubscriptionStatus.ACTIVE
+        || eventStatus === SubscriptionStatus.TRIALING
+        || eventStatus === SubscriptionStatus.INCOMPLETE
+      ) {
+        const shouldNotify = eventStatus !== SubscriptionStatus.INCOMPLETE
+          && (current.status !== eventStatus || current.planId !== plan.id);
+        await transaction.subscription.update({
+          where: { workspaceId },
+          data: {
+            planId: plan.id,
+            status: eventStatus,
+            provider,
+            providerSubscriptionId: subscriptionId,
+            ...(event.data.checkoutId ? { providerCheckoutId: event.data.checkoutId } : {}),
+            currentPeriodStart: event.data.currentPeriodStart ? new Date(event.data.currentPeriodStart) : undefined,
+            currentPeriodEnd: event.data.currentPeriodEnd ? new Date(event.data.currentPeriodEnd) : undefined,
+            gracePeriodEndsAt: null,
+            canceledAt: null,
+            cancelAtPeriodEnd: event.data.cancelAtPeriodEnd ?? false,
+            lastPaymentError: null,
+            lastProviderEventAt: eventAt
+          }
         });
+        if (shouldNotify) {
+          await createNotification({
+            userId: owner.id,
+            type: NotificationType.SUBSCRIPTION_ACTIVE,
+            title: "Subscription active",
+            message: `Your ${plan.name} plan is active.`,
+            metadata: { eventType: event.type, planKey: plan.key }
+          }, transaction);
+        }
+      } else if (eventStatus === SubscriptionStatus.PAST_DUE) {
+        const gracePeriodEndsAt = current.status === SubscriptionStatus.PAST_DUE && current.gracePeriodEndsAt
+          ? current.gracePeriodEndsAt
+          : new Date(Date.now() + env.gracePeriodDays * 24 * 60 * 60 * 1000);
+        await transaction.subscription.update({
+          where: { workspaceId },
+          data: {
+            status: SubscriptionStatus.PAST_DUE,
+            gracePeriodEndsAt,
+            lastPaymentError: event.data.paymentError ?? current.lastPaymentError,
+            lastProviderEventAt: eventAt
+          }
+        });
+      } else if (eventStatus === SubscriptionStatus.CANCELED) {
+        await downgradeToFree(
+          workspaceId,
+          subscriptionId,
+          eventAt,
+          "Your paid subscription was canceled. Your account has been moved to the Free plan.",
+          { eventType: event.type },
+          transaction
+        );
       }
-    } else if (eventStatus === SubscriptionStatus.PAST_DUE) {
+    }
+
+    if (event.type === "invoice.payment_failed") {
       const gracePeriodEndsAt = current.status === SubscriptionStatus.PAST_DUE && current.gracePeriodEndsAt
         ? current.gracePeriodEndsAt
         : new Date(Date.now() + env.gracePeriodDays * 24 * 60 * 60 * 1000);
-      await prisma.subscription.update({
+      await transaction.subscription.update({
         where: { workspaceId },
         data: {
           status: SubscriptionStatus.PAST_DUE,
           gracePeriodEndsAt,
-          lastPaymentError: event.data.paymentError ?? current.lastPaymentError,
+          lastPaymentError: event.data.paymentError ?? "Payment failed",
           lastProviderEventAt: eventAt
         }
       });
-    } else if (eventStatus === SubscriptionStatus.CANCELED) {
+      await createNotification({
+        userId: owner.id,
+        type: NotificationType.PAYMENT_FAILED,
+        title: "Payment failed",
+        message: `Your payment failed. Your subscription is past due until ${gracePeriodEndsAt.toISOString()}. Please update payment to avoid cancellation.`,
+        metadata: { eventType: event.type, gracePeriodEndsAt: gracePeriodEndsAt.toISOString() },
+        email: {
+          to: owner.email,
+          subject: "InvoiceFlow payment failed - action required",
+          text: `Hi ${owner.name},\n\nYour payment failed and your subscription is now past due. You have until ${gracePeriodEndsAt.toISOString()} to resolve payment before cancellation.\n\n- InvoiceFlow`
+        }
+      }, transaction);
+    }
+
+    if (event.type === "customer.subscription.deleted") {
       await downgradeToFree(
         workspaceId,
         subscriptionId,
         eventAt,
         "Your paid subscription was canceled. Your account has been moved to the Free plan.",
-        { eventType: event.type }
+        { eventType: event.type },
+        transaction
       );
     }
-  }
 
-  if (event.type === "invoice.payment_failed") {
-    const gracePeriodEndsAt = current.status === SubscriptionStatus.PAST_DUE && current.gracePeriodEndsAt
-      ? current.gracePeriodEndsAt
-      : new Date(Date.now() + env.gracePeriodDays * 24 * 60 * 60 * 1000);
-    await prisma.subscription.update({
-      where: { workspaceId },
-      data: {
-        status: SubscriptionStatus.PAST_DUE,
-        gracePeriodEndsAt,
-        lastPaymentError: event.data.paymentError ?? "Payment failed",
-        lastProviderEventAt: eventAt
-      }
+    await transaction.webhookEvent.update({
+      where: { provider_externalId: { provider, externalId: event.id } },
+      data: { processedAt: new Date(), processingError: null }
     });
-    await createNotification({
-      userId: owner.id,
-      type: NotificationType.PAYMENT_FAILED,
-      title: "Payment failed",
-      message: `Your payment failed. Your subscription is past due until ${gracePeriodEndsAt.toISOString()}. Please update payment to avoid cancellation.`,
-      metadata: { eventType: event.type, gracePeriodEndsAt: gracePeriodEndsAt.toISOString() },
-      email: {
-        to: owner.email,
-        subject: "InvoiceFlow payment failed - action required",
-        text: `Hi ${owner.name},\n\nYour payment failed and your subscription is now past due. You have until ${gracePeriodEndsAt.toISOString()} to resolve payment before cancellation.\n\n- InvoiceFlow`
-      }
-    });
-  }
 
-  if (event.type === "customer.subscription.deleted") {
-    await downgradeToFree(
-      workspaceId,
-      subscriptionId,
-      eventAt,
-      "Your paid subscription was canceled. Your account has been moved to the Free plan.",
-      { eventType: event.type }
-    );
-  }
-
-  await prisma.webhookEvent.update({
-    where: { provider_externalId: { provider, externalId: event.id } },
-    data: { processedAt: new Date(), processingError: null }
+    return { status: "processed" as const };
   });
-
-  return { status: "processed" as const };
 }

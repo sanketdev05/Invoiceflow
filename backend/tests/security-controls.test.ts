@@ -46,6 +46,10 @@ test("production configuration requires strong auth and complete live Stripe set
     /JWT_SECRET must be a non-default secret/
   );
   assert.throws(
+    () => loadEnv({ ...productionConfig, STRIPE_WEBHOOK_SECRET: "dev-webhook-secret-change-me" }),
+    /STRIPE_WEBHOOK_SECRET must be a Stripe webhook signing secret/
+  );
+  assert.throws(
     () => loadEnv({ ...productionConfig, STRIPE_SECRET_KEY: `sk_test_${"a".repeat(32)}` }),
     /Production requires a live Stripe secret key/
   );
