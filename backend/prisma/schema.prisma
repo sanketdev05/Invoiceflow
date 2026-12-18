@@ -194,6 +194,8 @@ model Invoice {
   clientId        String
   client          Client                        @relation(fields: [workspaceId, clientId], references: [workspaceId, id], onDelete: Cascade)
   number          String
+  creationKey     String?
+  creationHash    String?
   amountCents     Int
   currency        String                        @default("usd")
   status          InvoiceStatus                 @default(DRAFT)
@@ -209,6 +211,7 @@ model Invoice {
 
   @@unique([workspaceId, number])
   @@unique([workspaceId, id])
+  @@unique([workspaceId, creationKey])
 }
 
 model InvoiceEmailDeliveryAttempt {

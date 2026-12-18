@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, getCsrfToken } from "../api/client";
 import { formatDateOnly, formatMoney } from "../utils/format";
@@ -17,6 +17,8 @@ type Invoice = {
 };
 
 export default function InvoicesPage() {
+  const invoiceCreationKeyRef = useRef("");
+  const [creatingInvoice, setCreatingInvoice] = useState(false);
   const [clients, setClients] = useState<Client[]>([]);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [invoicePagination, setInvoicePagination] = useState<PaginationInfo>({
@@ -44,6 +46,9 @@ export default function InvoicesPage() {
   const [editingInvoiceId, setEditingInvoiceId] = useState("");
   const [dueDateDraft, setDueDateDraft] = useState("");
   const [savingDueDateId, setSavingDueDateId] = useState("");
+  const resetInvoiceCreationKey = () => {
+    invoiceCreationKeyRef.current = "";
+  };
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [confirmation, setConfirmation] = useState<
@@ -85,11 +90,21 @@ export default function InvoicesPage() {
 
   const create = async (event: FormEvent) => {
     event.preventDefault();
+    if (creatingInvoice) return;
     setError("");
     setMessage("");
+    setCreatingInvoice(true);
+    if (!invoiceCreationKeyRef.current) invoiceCreationKeyRef.current = crypto.randomUUID();
+    const csrfToken = await getCsrfToken();
     try {
-      await api("/api/invoices", {
+      const response = await fetch("/api/invoices", {
         method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRF-Token": csrfToken,
+          "Idempotency-Key": invoiceCreationKeyRef.current
+        },
         body: JSON.stringify({
           clientId,
           amountCents: Math.round(Number(amount) * 100),
@@ -97,11 +112,15 @@ export default function InvoicesPage() {
           ...(dueDate ? { dueDate } : {})
         })
       });
+      if (!response.ok) throw new Error((await response.json())?.message || "Failed to create invoice");
       setMessage("Invoice created.");
+      invoiceCreationKeyRef.current = "";
       setDueDate("");
       await load(1);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create invoice");
+    } finally {
+      setCreatingInvoice(false);
     }
   };
 
@@ -314,9 +333,21 @@ export default function InvoicesPage() {
               >
                 Search clients
               </button>
+              {clientSearch && (
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => {
+                    setClientSearchInput("");
+                    void load(invoicePagination.page, 1, "");
+                  }}
+                >
+                  Clear search
+                </button>
+              )}
               <label className="field">
                 <span>Client</span>
-                <select value={clientId} onChange={(event) => setClientId(event.target.value)} required>
+                <select value={clientId} onChange={(event) => { resetInvoiceCreationKey(); setClientId(event.target.value); }} required>
                   {clients.length === 0
                     ? <option value="">No matching clients</option>
                     : clients.map((client) => <option key={client.id} value={client.id}>{client.name}</option>)}
@@ -327,9 +358,9 @@ export default function InvoicesPage() {
                 label="matching clients"
                 onPageChange={(page) => void load(invoicePagination.page, page)}
               />
-              <label className="field"><span>Amount (USD)</span><input type="number" min="1" step="1" value={amount} onChange={(event) => setAmount(event.target.value)} required /></label>
-              <label className="field"><span>Due date <span className="muted">(optional)</span></span><input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} /></label>
-              <button className="btn" disabled={!clientId}>Create invoice</button>
+              <label className="field"><span>Amount (USD)</span><input type="number" min="1" step="1" value={amount} onChange={(event) => { resetInvoiceCreationKey(); setAmount(event.target.value); }} required /></label>
+              <label className="field"><span>Due date <span className="muted">(optional)</span></span><input type="date" value={dueDate} onChange={(event) => { resetInvoiceCreationKey(); setDueDate(event.target.value); }} /></label>
+              <button className="btn" disabled={!clientId || creatingInvoice}>{creatingInvoice ? "Creating..." : "Create invoice"}</button>
             </form>
           )}
           <details className="demo-details">

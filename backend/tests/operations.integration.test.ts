@@ -369,6 +369,37 @@ test("replacement subscription events must not use an old subscription identity"
   }
 });
 
+test("repeated invoice creation with the same key returns one invoice", async () => {
+  const fixture = await createBillingFixture({ status: SubscriptionStatus.ACTIVE });
+  const client = await prisma.client.create({
+    data: {
+      workspaceId: fixture.workspace.id,
+      name: "Invoice idempotency test",
+      email: `invoice-idempotency-${randomUUID()}@example.test`
+    }
+  });
+  const creationKey = randomUUID();
+  const input = {
+    clientId: client.id,
+    amountCents: 2500,
+    currency: "usd"
+  };
+
+  try {
+    const results = await Promise.all([
+      createInvoiceWithinEntitlementLimit(fixture.workspace.id, input, creationKey),
+      createInvoiceWithinEntitlementLimit(fixture.workspace.id, input, creationKey)
+    ]);
+    const invoiceIds = results
+      .filter((result) => result.kind === "created" || result.kind === "existing")
+      .map((result) => result.invoice.id);
+    assert.equal(new Set(invoiceIds).size, 1);
+    assert.equal(await prisma.invoice.count({ where: { workspaceId: fixture.workspace.id } }), 1);
+  } finally {
+    await prisma.user.delete({ where: { id: fixture.user.id } });
+  }
+});
+
 test("invoice creation enforces the Free plan limit under concurrent requests", async () => {
   const fixture = await createBillingFixture({ status: SubscriptionStatus.ACTIVE });
   const { free } = await ensurePlans();

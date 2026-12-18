@@ -8,6 +8,7 @@ export default function SettingsPage() {
   const { user, workspace, workspaces, refresh } = useAuth();
   const [name, setName] = useState(user?.name ?? "");
   const [email, setEmail] = useState(user?.email ?? "");
+  const [emailPassword, setEmailPassword] = useState("");
   const [workspaceName, setWorkspaceName] = useState(workspace?.name ?? "");
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -74,12 +75,17 @@ export default function SettingsPage() {
     try {
       await api("/api/settings/profile", {
         method: "PATCH",
-        body: JSON.stringify({ name, email })
+        body: JSON.stringify({
+          name,
+          email,
+          ...(email !== user?.email ? { currentPassword: emailPassword } : {})
+        })
       });
       await refresh();
       setMessage(email !== user?.email
         ? "Profile saved. Verify the new email address using the link sent to it."
         : "Profile updated.");
+      setEmailPassword("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not update profile");
     } finally {
@@ -148,6 +154,12 @@ export default function SettingsPage() {
           <form className="stack" onSubmit={saveProfile}>
             <label className="field"><span>Name</span><input value={name} onChange={(event) => setName(event.target.value)} required maxLength={100} /></label>
             <label className="field"><span>Email</span><input type="email" value={email} onChange={(event) => setEmail(event.target.value)} required maxLength={254} /></label>
+            {email !== user?.email && (
+              <label className="field">
+                <span>Current password</span>
+                <input type="password" value={emailPassword} onChange={(event) => setEmailPassword(event.target.value)} required minLength={1} />
+              </label>
+            )}
             {user?.pendingEmail && <div className="notice warn">Email change pending verification for {user.pendingEmail}.</div>}
             {!user?.emailVerifiedAt && !user?.pendingEmail && <div className="notice warn">Your account email is not verified.</div>}
             <button className="btn" disabled={busy === "profile"}>{busy === "profile" ? "Saving..." : "Save profile"}</button>

@@ -10,8 +10,13 @@ import { getInvoiceUsagePeriod } from "../services/invoiceUsageService.js";
 function overdueWhere(workspaceId: string, now: Date) {
   return {
     workspaceId,
-    status: { in: [InvoiceStatus.SENT, InvoiceStatus.OVERDUE] },
-    dueDate: { lt: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())) }
+    OR: [
+      { status: InvoiceStatus.OVERDUE },
+      {
+        status: InvoiceStatus.SENT,
+        dueDate: { lt: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())) }
+      }
+    ]
   };
 }
 

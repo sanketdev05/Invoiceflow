@@ -1,5 +1,11 @@
 let csrfTokenPromise: Promise<string> | undefined;
 
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
 export async function getCsrfToken(): Promise<string> {
   if (!csrfTokenPromise) {
     csrfTokenPromise = fetch("/api/auth/csrf", { credentials: "include" })
@@ -51,7 +57,10 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
   }
   if (!res.ok) {
     const message = data?.message || `Request failed: ${res.status}`;
-    throw new Error(message);
+    if (res.status === 403 && message.includes("CSRF")) {
+      csrfTokenPromise = undefined;
+    }
+    throw new ApiError(message, res.status);
   }
   return data as T;
 }

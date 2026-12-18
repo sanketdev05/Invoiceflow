@@ -1,7 +1,7 @@
 import { Response, Router } from "express";
 import { InvoiceEmailDeliveryAttempt, InvoiceStatus } from "@prisma/client";
 import { z } from "zod";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { prisma } from "../lib/prisma.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { requireAuth, AuthedRequest } from "../middleware/auth.js";
@@ -173,10 +173,31 @@ router.get("/usage", requireAuth, asyncHandler(async (req: AuthedRequest, res) =
 
 export async function createInvoiceWithinEntitlementLimit(
   workspaceId: string,
-  input: z.infer<typeof invoiceSchema>
+  input: z.infer<typeof invoiceSchema>,
+  creationKey?: string
 ) {
   return prisma.$transaction(async (transaction) => {
     await transaction.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`${workspaceId}:invoice-limit`}, 0))::text`;
+
+    if (creationKey) {
+      const creationHash = createHash("sha256").update(JSON.stringify({
+        clientId: input.clientId,
+        amountCents: input.amountCents,
+        currency: input.currency,
+        dueDate: input.dueDate ?? null,
+        notes: input.notes ?? null
+      })).digest("hex");
+      const existing = await transaction.invoice.findUnique({
+        where: { workspaceId_creationKey: { workspaceId, creationKey } },
+        include: { client: true }
+      });
+      if (existing) {
+        if (existing.creationHash !== creationHash) {
+          return { kind: "creation-conflict" as const };
+        }
+        return { kind: "existing" as const, invoice: existing };
+      }
+    }
 
     const [entitlements, subscription] = await Promise.all([
       getWorkspaceEntitlements(workspaceId, transaction),
@@ -201,11 +222,21 @@ export async function createInvoiceWithinEntitlementLimit(
     const client = await transaction.client.findFirst({ where: { id: input.clientId, workspaceId } });
     if (!client) return { kind: "client-not-found" as const };
 
+    const creationHash = creationKey
+      ? createHash("sha256").update(JSON.stringify({
+        clientId: input.clientId,
+        amountCents: input.amountCents,
+        currency: input.currency,
+        dueDate: input.dueDate ?? null,
+        notes: input.notes ?? null
+      })).digest("hex")
+      : null;
     const invoice = await transaction.invoice.create({
       data: {
         workspaceId,
         clientId: input.clientId,
         number: `INV-${randomUUID().slice(0, 8).toUpperCase()}`,
+        ...(creationKey ? { creationKey, creationHash } : {}),
         amountCents: input.amountCents,
         currency: input.currency,
         dueDate: input.dueDate ? toStoredDate(input.dueDate) : undefined,
@@ -234,8 +265,10 @@ router.get("/", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
     prisma.invoice.count({
       where: {
         ...where,
-        status: { in: [InvoiceStatus.SENT, InvoiceStatus.OVERDUE] },
-        dueDate: { lt: todayStart }
+        OR: [
+          { status: InvoiceStatus.OVERDUE },
+          { status: InvoiceStatus.SENT, dueDate: { lt: todayStart } }
+        ]
       }
     })
   ]);
@@ -257,7 +290,17 @@ router.get("/", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
 
 router.post("/", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
   const input = invoiceSchema.parse(req.body);
-  const result = await createInvoiceWithinEntitlementLimit(req.auth!.workspaceId, input);
+  const creationKeyHeader = req.get("Idempotency-Key");
+  const creationKey = creationKeyHeader
+    ? z.string().uuid().parse(creationKeyHeader)
+    : undefined;
+  const result = await createInvoiceWithinEntitlementLimit(req.auth!.workspaceId, input, creationKey);
+  if (result.kind === "creation-conflict") {
+    return res.status(409).json({ message: "This invoice creation key was reused with different invoice details." });
+  }
+  if (result.kind === "existing") {
+    return res.status(201).json({ invoice: result.invoice, duplicate: true });
+  }
   if (result.kind === "limited") {
     return res.status(403).json({
       message: `Invoice limit reached for ${result.entitlements.planKey} plan (${result.entitlements.invoiceLimit}/billing period). Upgrade to Pro for unlimited invoices.`,

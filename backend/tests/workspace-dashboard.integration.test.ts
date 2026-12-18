@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, test } from "node:test";
@@ -218,6 +218,10 @@ test("workspace login, switching, creation, and dashboard data remain owner-scop
   const address = server.address() as AddressInfo;
   baseUrl = `http://127.0.0.1:${address.port}`;
   const csrf = await getTestCsrf(baseUrl);
+  const loopbackKey = createHash("sha256").update("127.0.0.1").digest("hex");
+  await prisma.rateLimitBucket.deleteMany({
+    where: { scope: "auth:register", clientKey: loopbackKey }
+  });
 
   const registration = await fetch(`${baseUrl}/api/auth/register`, {
     method: "POST",
@@ -576,7 +580,7 @@ test("workspace login, switching, creation, and dashboard data remain owner-scop
       data: {
         workspaceId: firstWorkspace.id,
         invoiceId: emailInvoice.id,
-        activeInvoiceId: emailInvoice.id,
+        activeInvoiceId: null,
         idempotencyKey: expiredKey,
         status: "UNCERTAIN",
         providerAttemptedAt: new Date(Date.now() - 24 * 60 * 60 * 1000),

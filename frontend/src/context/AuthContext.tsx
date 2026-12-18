@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
-import { api } from "../api/client";
+import { ApiError, api } from "../api/client";
 
 type User = { id: string; name: string; email: string; pendingEmail?: string | null; emailVerifiedAt?: string | null };
 type Workspace = { id: string; name: string };
@@ -32,10 +32,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(data.user);
       setWorkspace(data.workspace);
       setWorkspaces(data.workspaces);
-    } catch {
-      setUser(null);
-      setWorkspace(null);
-      setWorkspaces([]);
+    } catch (error) {
+      if (
+        error instanceof ApiError
+        && (error.status === 401 || error.status === 403)
+      ) {
+        setUser(null);
+        setWorkspace(null);
+        setWorkspaces([]);
+      }
     } finally {
       setLoading(false);
     }
