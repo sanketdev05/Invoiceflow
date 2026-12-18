@@ -1,9 +1,19 @@
 import { Router } from "express";
+import { InvoiceStatus } from "@prisma/client";
 import { prisma } from "../lib/prisma.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { requireAuth, AuthedRequest } from "../middleware/auth.js";
 import { getWorkspaceEntitlements } from "../services/entitlementService.js";
 import { currencyCodeSchema } from "../utils/validation.js";
+import { getInvoiceUsagePeriod } from "../services/invoiceUsageService.js";
+
+function overdueWhere(workspaceId: string, now: Date) {
+  return {
+    workspaceId,
+    status: { in: [InvoiceStatus.SENT, InvoiceStatus.OVERDUE] },
+    dueDate: { lt: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())) }
+  };
+}
 
 const router = Router();
 
@@ -26,7 +36,7 @@ router.get("/", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
   }
   const currency = requestedCurrency ?? (currencies.includes("usd") ? "usd" : currencies[0] ?? "usd");
 
-  const [revenue, outstanding, invoicesIssued, overdueCount, revenueRows, recentInvoices, clientCount, totalInvoiceCount, entitlements, subscription] = await Promise.all([
+  const [revenue, outstanding, overdueCount, revenueRows, recentInvoices, clientCount, totalInvoiceCount, entitlements, subscription] = await Promise.all([
     prisma.invoice.aggregate({
       where: {
         workspaceId,
@@ -44,10 +54,7 @@ router.get("/", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
       },
       _sum: { amountCents: true }
     }),
-    prisma.invoice.count({
-      where: { workspaceId, issuedAt: { gte: monthStart, lt: nextMonthStart } }
-    }),
-    prisma.invoice.count({ where: { workspaceId, status: "OVERDUE" } }),
+    prisma.invoice.count({ where: overdueWhere(workspaceId, now) }),
     prisma.$queryRaw<Array<{ month: string; revenueCents: number }>>`
       SELECT
         to_char(date_trunc('month', "paidAt"), 'YYYY-MM') AS month,
@@ -70,8 +77,18 @@ router.get("/", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
     prisma.client.count({ where: { workspaceId } }),
     prisma.invoice.count({ where: { workspaceId } }),
     getWorkspaceEntitlements(workspaceId),
-    prisma.subscription.findUnique({ where: { workspaceId }, select: { gracePeriodEndsAt: true } })
+    prisma.subscription.findUnique({
+      where: { workspaceId },
+      select: { gracePeriodEndsAt: true, currentPeriodStart: true, currentPeriodEnd: true }
+    })
   ]);
+  const usagePeriod = getInvoiceUsagePeriod(entitlements.planKey, subscription, now);
+  const invoicesIssued = await prisma.invoice.count({
+    where: {
+      workspaceId,
+      issuedAt: { gte: usagePeriod.periodStart, lt: usagePeriod.periodEnd }
+    }
+  });
 
   const monthlyRevenue = Array.from({ length: 12 }, (_, index) => {
     const monthDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 11 + index, 1));
@@ -90,6 +107,9 @@ router.get("/", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
       status: entitlements.status,
       invoiceLimit: entitlements.invoiceLimit,
       totalInvoiceCount,
+      invoicesInPeriod: invoicesIssued,
+      periodStart: usagePeriod.periodStart,
+      periodEnd: usagePeriod.periodEnd,
       gracePeriodEndsAt: subscription?.gracePeriodEndsAt ?? null
     },
     summary: {

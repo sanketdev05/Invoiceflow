@@ -1,4 +1,5 @@
 ﻿import { logger } from "../utils/logger.js";
+import { env } from "../config/env.js";
 
 export interface EmailMessage {
   to: string;
@@ -16,7 +17,9 @@ class StubEmailProvider implements EmailProvider {
     logger.info("email_stub_send", {
       to: message.to,
       subject: message.subject,
-      text: message.text
+      text: message.text.includes("?token=")
+        ? "Recovery email link redacted"
+        : message.text
     });
   }
 }
@@ -26,6 +29,9 @@ export function getEmailProvider(): EmailProvider {
 }
 
 export async function sendEmail(message: EmailMessage): Promise<void> {
+  if (env.nodeEnv === "production" || env.nodeEnv === "staging") {
+    throw new Error("Transactional email delivery is not configured.");
+  }
   const provider = getEmailProvider();
   await provider.send(message);
 }

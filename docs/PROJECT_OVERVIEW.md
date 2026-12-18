@@ -40,6 +40,7 @@ Some capabilities remain intentionally simplified while the core billing and inv
 - **Grace period**: payment failure sets `PAST_DUE` + `gracePeriodEndsAt`; job/enforcement endpoint cancels overdue subscriptions and downgrades to FREE.
 - **Entitlements**: analytics, custom branding, multiple users, team management, advanced analytics, invoice limit.
 - **Notifications**: in-app notifications; optional email stub on payment failure.
+- **Account recovery**: password reset and verification links are available only when a transactional email provider is configured in production/staging; development/test may use the redacted stub.
 - **Dashboard**: all-plan operational metrics, a currency-scoped 12-month paid-revenue chart, recent invoices, and first-run guidance.
 - **Currency handling**: Dashboard and gated Analytics totals are scoped to one selected currency; the app does not convert or sum different currencies together.
 - **Clients/Invoices**: create/list with page-number pagination (default 50, maximum 100); client search is server-side. Due dates can be edited on unpaid invoices. Owners can record that a sent or overdue invoice was paid (this does not collect money). Invoice PDFs download directly and can be attached to a Gmail email after the workspace owner connects Gmail.

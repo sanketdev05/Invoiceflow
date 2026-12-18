@@ -111,7 +111,7 @@ router.get("/oauth/callback", requireAuth, asyncHandler(async (req: AuthedReques
   try {
     const tokens = await exchangeGoogleAuthorizationCode(code);
     const scopes = (tokens.scope ?? "").split(" ").filter(Boolean);
-    if (!scopes.includes(gmailSendScope)) {
+    if (!scopes.includes(gmailSendScope) || !scopes.includes("openid") || !scopes.includes("email")) {
       res.redirect(`${env.clientUrl}/settings?gmail=scope`);
       return;
     }

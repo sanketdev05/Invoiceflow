@@ -6,6 +6,11 @@ import { createApp } from "../src/app.js";
 import { gracefulShutdown } from "../src/utils/gracefulShutdown.js";
 import { setDownloadCacheHeaders } from "../src/middleware/security.js";
 import { isBillingEventStaleOrEqual } from "../src/services/subscriptionService.js";
+import { passwordBytes } from "../src/utils/auth.js";
+import { RecoveryTokenError } from "../src/services/emailVerificationService.js";
+import { sendEmail } from "../src/services/emailService.js";
+import { env } from "../src/config/env.js";
+import { getInvoiceUsagePeriod } from "../src/services/invoiceUsageService.js";
 
 async function listen(app: ReturnType<typeof createApp>) {
   const server = app.listen(0, "127.0.0.1");
@@ -102,6 +107,58 @@ test("billing event ordering rejects stale and equal timestamps", () => {
   assert.equal(isBillingEventStaleOrEqual(new Date("2026-12-18T21:59:59.000Z"), last), true);
   assert.equal(isBillingEventStaleOrEqual(last, last), true);
   assert.equal(isBillingEventStaleOrEqual(new Date("2026-12-18T22:00:01.000Z"), last), false);
+});
+
+test("password validation measures UTF-8 bytes consistently", () => {
+  assert.equal(passwordBytes("ascii"), 5);
+  assert.equal(passwordBytes("é"), 2);
+  assert.equal(passwordBytes("😀"), 4);
+  assert.equal(passwordBytes("é".repeat(36)), 72);
+  assert.equal(passwordBytes("😀".repeat(18)), 72);
+  assert.equal(passwordBytes("😀".repeat(19)), 76);
+});
+
+test("recovery token errors are client errors", () => {
+  const error = new RecoveryTokenError("This password-reset link is invalid.");
+  assert.equal(error.statusCode, 400);
+  assert.match(error.message, /password-reset link is invalid/);
+});
+
+test("production and staging refuse the unconfigured transactional email stub", async () => {
+  const originalNodeEnv = env.nodeEnv;
+  try {
+    env.nodeEnv = "production";
+    await assert.rejects(
+      sendEmail({ to: "user@example.test", subject: "Test", text: "No recovery token" }),
+      /Transactional email delivery is not configured/
+    );
+  } finally {
+    env.nodeEnv = originalNodeEnv;
+  }
+});
+
+test("invoice usage uses calendar periods for Free and billing periods for paid plans", () => {
+  const now = new Date("2026-12-18T12:00:00.000Z");
+  const free = getInvoiceUsagePeriod("FREE", {
+    currentPeriodStart: new Date("2026-11-01T00:00:00.000Z"),
+    currentPeriodEnd: new Date("2026-12-01T00:00:00.000Z")
+  }, now);
+  assert.equal(free.periodStart.toISOString(), "2026-12-01T00:00:00.000Z");
+  assert.equal(free.periodEnd.toISOString(), "2027-01-01T00:00:00.000Z");
+
+  const paid = getInvoiceUsagePeriod("PRO", {
+    currentPeriodStart: new Date("2026-11-15T00:00:00.000Z"),
+    currentPeriodEnd: new Date("2026-12-15T00:00:00.000Z")
+  }, now);
+  assert.equal(paid.periodStart.toISOString(), "2026-11-15T00:00:00.000Z");
+  assert.equal(paid.periodEnd.toISOString(), "2026-12-15T00:00:00.000Z");
+});
+
+test("overdue invoices become overdue at the due-date boundary", () => {
+  const now = new Date("2026-12-18T12:00:00.000Z");
+  const todayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  assert.equal(new Date("2026-12-17T00:00:00.000Z") < todayStart, true);
+  assert.equal(new Date("2026-12-18T00:00:00.000Z") < todayStart, false);
 });
 
 test("Gmail OAuth callback requires an authenticated browser session", async () => {

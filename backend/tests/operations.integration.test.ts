@@ -309,6 +309,51 @@ test("equal-timestamp events cannot restore a canceled subscription", async () =
   }
 });
 
+test("checkout completion can replace a canceled subscription identity", async () => {
+  const fixture = await createBillingFixture({
+    status: SubscriptionStatus.CANCELED,
+    lastProviderEventAt: new Date(Date.now() - 60_000)
+  });
+  await prisma.subscription.update({
+    where: { workspaceId: fixture.workspace.id },
+    data: {
+      providerCheckoutId: "cs_replacement",
+      providerSubscriptionId: "sub_previous",
+      status: SubscriptionStatus.CANCELED
+    }
+  });
+  const replacementId = `sub_replacement_${randomUUID()}`;
+  const event: NormalizedBillingEvent = {
+    id: `evt_${randomUUID().replace(/-/g, "")}`,
+    type: "checkout.session.completed",
+    provider: BillingProvider.STRIPE,
+    createdAt: new Date().toISOString(),
+    data: {
+      customerId: fixture.customerId,
+      subscriptionId: replacementId,
+      checkoutId: "cs_replacement",
+      planKey: "PRO",
+      workspaceId: fixture.workspace.id,
+      status: SubscriptionStatus.ACTIVE,
+      raw: {}
+    }
+  };
+  webhookIds.push(event.id);
+
+  try {
+    assert.deepEqual(await processNormalizedEvent(BillingProvider.STRIPE, event), { status: "processed" });
+    const saved = await prisma.subscription.findUnique({
+      where: { workspaceId: fixture.workspace.id },
+      include: { plan: true }
+    });
+    assert.equal(saved?.status, SubscriptionStatus.ACTIVE);
+    assert.equal(saved?.providerSubscriptionId, replacementId);
+    assert.equal(saved?.plan.key, "PRO");
+  } finally {
+    await prisma.user.delete({ where: { id: fixture.user.id } });
+  }
+});
+
 test("replacement subscription events must not use an old subscription identity", async () => {
   const fixture = await createBillingFixture({ status: SubscriptionStatus.ACTIVE });
   const event = activeSubscriptionEvent(fixture);

@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS "GmailConnection" (
   "workspaceId" TEXT NOT NULL,
   "ownerId" TEXT NOT NULL,
   "googleAccountId" TEXT NOT NULL,
-  "email" TEXT NOT NOT NULL,
+  "email" TEXT NOT NULL,
   "encryptedAccessToken" TEXT NOT NULL,
   "encryptedRefreshToken" TEXT,
   "accessTokenExpiresAt" TIMESTAMP(3),

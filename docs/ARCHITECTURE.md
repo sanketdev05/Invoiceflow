@@ -230,4 +230,6 @@ The UI is responsive from mobile to large monitors via [frontend/src/styles/app.
 - Webhook idempotency uses unique `(provider, externalId)`.
 - Server-side entitlement checks gate sensitive/paid features.
 - Error handler avoids leaking internal 5xx details.
+- Password changes revoke other sessions; email changes require the current password; password-reset tokens are single-use and account-email-bound.
+- Gmail sends require confirmed provider acceptance; uncertain outcomes are never retried automatically and require reconciliation.
 - Stripe is the only runtime billing provider. Production and staging require configured Stripe credentials and Prices; production requires a live secret key. The `MOCK` enum remains for historical data only. CSRF protection beyond same-site cookie defaults and other production hardening remain incomplete.

@@ -9,6 +9,14 @@ import { prisma } from "../src/lib/prisma.js";
 import { createRateLimit } from "../src/middleware/rateLimit.js";
 import { reserveInvoiceEmailAttempt } from "../src/routes/invoiceRoutes.js";
 
+async function getTestCsrf(baseUrl: string) {
+  const response = await fetch(`${baseUrl}/api/auth/csrf`);
+  const cookie = response.headers.get("set-cookie")?.split(";")[0];
+  const body = await response.json() as { csrfToken: string };
+  if (!cookie) throw new Error("CSRF test cookie was not set.");
+  return { cookie, token: body.csrfToken };
+}
+
 const testDatabaseUrl = process.env.TEST_DATABASE_URL;
 if (!testDatabaseUrl) {
   throw new Error("TEST_DATABASE_URL must point to the dedicated invoiceflow_constraint_test database.");
@@ -78,7 +86,13 @@ test("login and registration endpoints enforce their per-IP limits", async () =>
   const clientIp = `198.18.${Number.parseInt(randomIp.slice(0, 2), 16)}.${Number.parseInt(randomIp.slice(2, 4), 16)}`;
   const clientKey = createHash("sha256").update(clientIp).digest("hex");
   const scopes = ["auth:login", "auth:register"];
-  const headers = { "content-type": "application/json", "x-forwarded-for": clientIp };
+  const csrf = await getTestCsrf(baseUrl);
+  const headers = {
+    "content-type": "application/json",
+    "cookie": csrf.cookie,
+    "x-csrf-token": csrf.token,
+    "x-forwarded-for": clientIp
+  };
 
   await prisma.rateLimitBucket.deleteMany({ where: { scope: { in: scopes }, clientKey } });
   try {

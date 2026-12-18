@@ -15,13 +15,24 @@ export async function enforceGracePeriods() {
   });
 
   const results = [];
-  for (const sub of due) {
-    const canceled = await cancelPastDueSubscription(
-      sub.workspaceId,
-      sub.id,
-      sub.providerSubscriptionId
-    );
-    if (canceled) results.push(sub.id);
+  const outcomes = await Promise.allSettled(
+    due.map(async (sub) => {
+      const canceled = await cancelPastDueSubscription(
+        sub.workspaceId,
+        sub.id,
+        sub.providerSubscriptionId
+      );
+      return { subscriptionId: sub.id, canceled };
+    })
+  );
+  for (const outcome of outcomes) {
+    if (outcome.status === "fulfilled" && outcome.value.canceled) {
+      results.push(outcome.value.subscriptionId);
+    } else if (outcome.status === "rejected") {
+      logger.error("grace_period_subscription_failed", {
+        error: outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason)
+      });
+    }
   }
 
   return { enforced: results.length, subscriptionIds: results };

@@ -150,10 +150,20 @@ export default function InvoicesPage() {
         credentials: "include",
         headers: { "Idempotency-Key": idempotencyKey, "X-CSRF-Token": csrfToken }
       });
-      const result = await response.json() as { message?: string; deliveryStatus?: string; retryKey?: string };
+      const result = await response.json() as {
+        message?: string;
+        deliveryStatus?: string;
+        retryKey?: string;
+        reconciliationRequired?: boolean;
+      };
       if (result.retryKey) localStorage.setItem(storageKey, result.retryKey);
       if (!response.ok) {
         if (result.deliveryStatus === "FAILED") localStorage.removeItem(storageKey);
+        if (result.reconciliationRequired) {
+          setError(result.message || "Gmail response was uncertain. Reconcile this send before trying again.");
+          await load();
+          return;
+        }
         throw new Error(result.message || `Request failed: ${response.status}`);
       }
       if (result.deliveryStatus === "ACCEPTED") {

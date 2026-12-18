@@ -5,6 +5,12 @@ import { prisma } from "../lib/prisma.js";
 import { logger } from "../utils/logger.js";
 
 export const gmailSendScope = "https://www.googleapis.com/auth/gmail.send";
+export const googleIdentityScopes = [
+  "openid",
+  "email",
+  "profile"
+];
+export const gmailRequiredScopes = [gmailSendScope, ...googleIdentityScopes];
 
 export class GmailConnectionError extends Error {
   constructor(message: string, readonly revoked = false, readonly retryable = false) {
@@ -46,6 +52,13 @@ export function oauthStateHash(state: string) {
   return createHash("sha256").update(state).digest("hex");
 }
 
+export function validateMimeHeaderValue(value: string, name: string) {
+  if (/[\r\n]/.test(value)) {
+    throw new GmailConnectionError(`The ${name} contains invalid MIME header characters.`);
+  }
+  return value;
+}
+
 export function gmailOAuthStateMatchesSession(
   stateRecord: {
     userId: string;
@@ -70,7 +83,7 @@ export function buildGmailAuthorizationUrl(state: string) {
     client_id: env.googleClientId,
     redirect_uri: env.googleOAuthRedirectUrl,
     response_type: "code",
-    scope: gmailSendScope,
+    scope: gmailRequiredScopes.join(" "),
     state,
     access_type: "offline",
     prompt: "consent",
@@ -193,14 +206,17 @@ export async function getGmailAccessToken(
     );
   }
   const expiresAt = new Date(Date.now() + Math.max(1, result.expires_in ?? 3600) * 1000);
-  await prisma.gmailConnection.update({
-    where: { id: connection.id },
+  const refreshed = await prisma.gmailConnection.updateMany({
+    where: { id: connection.id, status: "CONNECTED", ownerId: connection.ownerId },
     data: {
       encryptedAccessToken: encryptToken(result.access_token),
       accessTokenExpiresAt: expiresAt,
       ...(result.refresh_token ? { encryptedRefreshToken: encryptToken(result.refresh_token) } : {})
     }
   });
+  if (refreshed.count !== 1) {
+    throw new GmailConnectionError("Gmail was reconnected or disconnected while permission was refreshing.", true);
+  }
   return result.access_token;
 }
 
@@ -212,6 +228,10 @@ export function buildMimeMessage(input: {
   filename: string;
   pdf: Buffer;
 }) {
+  validateMimeHeaderValue(input.from, "sender address");
+  validateMimeHeaderValue(input.to, "recipient address");
+  validateMimeHeaderValue(input.subject, "subject");
+  validateMimeHeaderValue(input.filename, "attachment filename");
   const boundary = `invoiceflow_${randomBytes(12).toString("hex")}`;
   const encodedPdf = input.pdf.toString("base64").replace(/.{76}/g, "$&\r\n").replace(/\r\n$/, "");
   return [

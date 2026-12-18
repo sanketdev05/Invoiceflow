@@ -44,6 +44,10 @@ export async function verifyPassword(password: string, hash: string): Promise<bo
   return bcrypt.compare(password, hash);
 }
 
+export function passwordBytes(password: string) {
+  return Buffer.byteLength(password, "utf8");
+}
+
 export function signAuthToken(payload: AuthTokenPayload): string {
   const expiresIn = env.jwtExpiresIn as SignOptions["expiresIn"];
   return jwt.sign(payload, env.jwtSecret, { expiresIn });

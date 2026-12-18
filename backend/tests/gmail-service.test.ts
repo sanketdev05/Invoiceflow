@@ -7,19 +7,36 @@ import {
   deliverGmailMessage,
   encryptToken,
   gmailOAuthStateMatchesSession,
+  gmailRequiredScopes,
   GmailConnectionError,
   gmailSendScope,
-  oauthStateHash
+  oauthStateHash,
+  validateMimeHeaderValue
 } from "../src/services/gmailService.js";
 
-test("Gmail OAuth request contains only the send scope", () => {
+test("Gmail OAuth request contains send and identity scopes", () => {
   const originalClientId = env.googleClientId;
   env.googleClientId = "test-google-client";
   const url = new URL(buildGmailAuthorizationUrl("test-state"));
-  assert.equal(url.searchParams.get("scope"), gmailSendScope);
+  assert.equal(url.searchParams.get("scope"), gmailRequiredScopes.join(" "));
+  assert.ok(gmailRequiredScopes.includes(gmailSendScope));
+  assert.ok(gmailRequiredScopes.includes("openid"));
+  assert.ok(gmailRequiredScopes.includes("email"));
   assert.equal(url.searchParams.get("state"), "test-state");
   assert.equal(url.searchParams.get("access_type"), "offline");
   env.googleClientId = originalClientId;
+});
+
+test("MIME header values reject CR and LF injection", () => {
+  assert.throws(
+    () => validateMimeHeaderValue("sender@example.test\r\nBcc: attacker@example.test", "sender address"),
+    GmailConnectionError
+  );
+  assert.throws(
+    () => validateMimeHeaderValue("safe\nInjected", "subject"),
+    GmailConnectionError
+  );
+  assert.equal(validateMimeHeaderValue("sender@example.test", "sender address"), "sender@example.test");
 });
 
 test("Gmail OAuth state and tokens use one-way or encrypted storage", () => {

@@ -9,6 +9,28 @@ import { prisma } from "../src/lib/prisma.js";
 import { hashPassword } from "../src/utils/auth.js";
 import { encryptToken } from "../src/services/gmailService.js";
 
+async function getTestCsrf(baseUrl: string) {
+  const response = await fetch(`${baseUrl}/api/auth/csrf`);
+  const csrfCookie = response.headers.get("set-cookie")?.split(";")[0];
+  const body = await response.json() as { csrfToken: string };
+  if (!csrfCookie) throw new Error("CSRF test cookie was not set.");
+  return { csrfCookie, csrfToken: body.csrfToken };
+}
+
+function stateHeaders(
+  csrf: { csrfCookie: string; csrfToken: string },
+  authCookie?: string,
+  extra: Record<string, string> = {}
+) {
+  return {
+    ...(authCookie || csrf.csrfCookie
+      ? { cookie: authCookie ? `${authCookie}; ${csrf.csrfCookie}` : csrf.csrfCookie }
+      : {}),
+    "X-CSRF-Token": csrf.csrfToken,
+    ...extra
+  };
+}
+
 const testDatabaseUrl = process.env.TEST_DATABASE_URL;
 const applicationDatabaseUrl = process.env.DATABASE_URL;
 
@@ -195,10 +217,11 @@ test("workspace login, switching, creation, and dashboard data remain owner-scop
   });
   const address = server.address() as AddressInfo;
   baseUrl = `http://127.0.0.1:${address.port}`;
+  const csrf = await getTestCsrf(baseUrl);
 
   const registration = await fetch(`${baseUrl}/api/auth/register`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: stateHeaders(csrf, undefined, { "content-type": "application/json" }),
     body: JSON.stringify({
       name: "New Account",
       email: `new-account-${suffix}@example.test`,
@@ -222,7 +245,7 @@ test("workspace login, switching, creation, and dashboard data remain owner-scop
 
   const loginWithoutWorkspace = await fetch(`${baseUrl}/api/auth/login`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: stateHeaders(csrf, undefined, { "content-type": "application/json" }),
     body: JSON.stringify({ email, password })
   });
   const selection = await loginWithoutWorkspace.json() as { workspaceSelectionRequired: boolean; workspaces: { id: string }[] };
@@ -232,7 +255,7 @@ test("workspace login, switching, creation, and dashboard data remain owner-scop
 
   const login = await fetch(`${baseUrl}/api/auth/login`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: stateHeaders(csrf, undefined, { "content-type": "application/json" }),
     body: JSON.stringify({ email, password, workspaceId: firstWorkspace.id })
   });
   assert.equal(login.status, 200);
@@ -241,7 +264,7 @@ test("workspace login, switching, creation, and dashboard data remain owner-scop
 
   const invalidCheckout = await fetch(`${baseUrl}/api/billing/checkout`, {
     method: "POST",
-    headers: { cookie, "content-type": "application/json" },
+    headers: stateHeaders(csrf, cookie, { "content-type": "application/json" }),
     body: JSON.stringify({ planKey: "unknown" })
   });
   assert.equal(invalidCheckout.status, 400);
@@ -250,7 +273,7 @@ test("workspace login, switching, creation, and dashboard data remain owner-scop
 
   const invalidInvoice = await fetch(`${baseUrl}/api/invoices`, {
     method: "POST",
-    headers: { cookie, "content-type": "application/json" },
+    headers: stateHeaders(csrf, cookie, { "content-type": "application/json" }),
     body: JSON.stringify({ clientId: firstClient.id, amountCents: 2_147_483_648, currency: "usd" })
   });
   assert.equal(invalidInvoice.status, 400);
@@ -259,14 +282,14 @@ test("workspace login, switching, creation, and dashboard data remain owner-scop
 
   const invalidInvoiceCurrency = await fetch(`${baseUrl}/api/invoices`, {
     method: "POST",
-    headers: { cookie, "content-type": "application/json" },
+    headers: stateHeaders(csrf, cookie, { "content-type": "application/json" }),
     body: JSON.stringify({ clientId: firstClient.id, amountCents: 5000, currency: "ZZZ" })
   });
   assert.equal(invalidInvoiceCurrency.status, 400);
 
   const invalidClient = await fetch(`${baseUrl}/api/clients`, {
     method: "POST",
-    headers: { cookie, "content-type": "application/json" },
+    headers: stateHeaders(csrf, cookie, { "content-type": "application/json" }),
     body: JSON.stringify({ name: " ", email: "not-an-email" })
   });
   assert.equal(invalidClient.status, 400);
@@ -364,13 +387,13 @@ test("workspace login, switching, creation, and dashboard data remain owner-scop
   });
   assert.ok(sentInvoice);
   const markPaidUrl = `${baseUrl}/api/invoices/${sentInvoice.id}/mark-paid`;
-  const markedPaidResponse = await fetch(markPaidUrl, { method: "POST", headers: { cookie } });
+  const markedPaidResponse = await fetch(markPaidUrl, { method: "POST", headers: stateHeaders(csrf, cookie) });
   assert.equal(markedPaidResponse.status, 200);
   const markedPaid = await markedPaidResponse.json() as { invoice: { status: string; paidAt: string | null } };
   assert.equal(markedPaid.invoice.status, "PAID");
   assert.ok(markedPaid.invoice.paidAt);
 
-  const markedPaidAgainResponse = await fetch(markPaidUrl, { method: "POST", headers: { cookie } });
+  const markedPaidAgainResponse = await fetch(markPaidUrl, { method: "POST", headers: stateHeaders(csrf, cookie) });
   const markedPaidAgain = await markedPaidAgainResponse.json() as { invoice: { paidAt: string | null } };
   assert.equal(markedPaidAgain.invoice.paidAt, markedPaid.invoice.paidAt);
 
@@ -389,7 +412,7 @@ test("workspace login, switching, creation, and dashboard data remain owner-scop
   assert.ok(draftInvoice);
   const dueDateUpdate = await fetch(`${baseUrl}/api/invoices/${draftInvoice.id}`, {
     method: "PATCH",
-    headers: { cookie, "content-type": "application/json" },
+    headers: stateHeaders(csrf, cookie, { "content-type": "application/json" }),
     body: JSON.stringify({ dueDate: "2030-04-15" })
   });
   assert.equal(dueDateUpdate.status, 200);
@@ -398,14 +421,14 @@ test("workspace login, switching, creation, and dashboard data remain owner-scop
 
   const invalidDueDate = await fetch(`${baseUrl}/api/invoices/${draftInvoice.id}`, {
     method: "PATCH",
-    headers: { cookie, "content-type": "application/json" },
+    headers: stateHeaders(csrf, cookie, { "content-type": "application/json" }),
     body: JSON.stringify({ dueDate: "2030-02-30" })
   });
   assert.equal(invalidDueDate.status, 400);
 
   const pdfResponse = await fetch(`${baseUrl}/api/invoices/${draftInvoice.id}/pdf`, {
     method: "POST",
-    headers: { cookie }
+    headers: stateHeaders(csrf, cookie)
   });
   assert.equal(pdfResponse.status, 200);
   assert.match(pdfResponse.headers.get("content-type") ?? "", /application\/pdf/);
@@ -415,13 +438,13 @@ test("workspace login, switching, creation, and dashboard data remain owner-scop
 
   const draftMarkPaidResponse = await fetch(`${baseUrl}/api/invoices/${draftInvoice.id}/mark-paid`, {
     method: "POST",
-    headers: { cookie }
+    headers: stateHeaders(csrf, cookie)
   });
   assert.equal(draftMarkPaidResponse.status, 409);
 
   const paidDueDateUpdate = await fetch(`${baseUrl}/api/invoices/${sentInvoice.id}`, {
     method: "PATCH",
-    headers: { cookie, "content-type": "application/json" },
+    headers: stateHeaders(csrf, cookie, { "content-type": "application/json" }),
     body: JSON.stringify({ dueDate: "2030-04-15" })
   });
   assert.equal(paidDueDateUpdate.status, 409);
@@ -478,7 +501,7 @@ test("workspace login, switching, creation, and dashboard data remain owner-scop
     const emailUrl = `${baseUrl}/api/invoices/${emailInvoice.id}/send`;
     const firstEmailResponse = await fetch(emailUrl, {
       method: "POST",
-      headers: { cookie, "Idempotency-Key": emailIdempotencyKey }
+      headers: stateHeaders(csrf, cookie, { "Idempotency-Key": emailIdempotencyKey })
     });
     assert.equal(firstEmailResponse.status, 200);
     const firstEmail = await firstEmailResponse.json() as { deliveryStatus: string; providerMessageId: string };
@@ -498,7 +521,7 @@ test("workspace login, switching, creation, and dashboard data remain owner-scop
     });
     const replayedEmailResponse = await fetch(emailUrl, {
       method: "POST",
-      headers: { cookie, "Idempotency-Key": emailIdempotencyKey }
+      headers: stateHeaders(csrf, cookie, { "Idempotency-Key": emailIdempotencyKey })
     });
     assert.equal(replayedEmailResponse.status, 200);
     const replayedEmail = await replayedEmailResponse.json() as { invoice: { status: string }; providerMessageId: string };
@@ -509,7 +532,7 @@ test("workspace login, switching, creation, and dashboard data remain owner-scop
     const intentionalGmailKey = randomUUID();
     const intentionalGmailResponse = await fetch(emailUrl, {
       method: "POST",
-      headers: { cookie, "Idempotency-Key": intentionalGmailKey }
+      headers: stateHeaders(csrf, cookie, { "Idempotency-Key": intentionalGmailKey })
     });
     assert.equal(intentionalGmailResponse.status, 200);
     assert.equal(providerCalls, 2);
@@ -532,7 +555,7 @@ test("workspace login, switching, creation, and dashboard data remain owner-scop
     });
     const blockedNewAttemptResponse = await fetch(emailUrl, {
       method: "POST",
-      headers: { cookie, "Idempotency-Key": randomUUID() }
+      headers: stateHeaders(csrf, cookie, { "Idempotency-Key": randomUUID() })
     });
     assert.equal(blockedNewAttemptResponse.status, 409);
     const blockedAttempt = await blockedNewAttemptResponse.json() as { retryKey: string };
@@ -541,10 +564,12 @@ test("workspace login, switching, creation, and dashboard data remain owner-scop
 
     const recoveredAttemptResponse = await fetch(emailUrl, {
       method: "POST",
-      headers: { cookie, "Idempotency-Key": uncertainKey }
+      headers: stateHeaders(csrf, cookie, { "Idempotency-Key": uncertainKey })
     });
-    assert.equal(recoveredAttemptResponse.status, 200);
-    assert.equal(providerCalls, 3);
+    assert.equal(recoveredAttemptResponse.status, 409);
+    const uncertainReplay = await recoveredAttemptResponse.json() as { reconciliationRequired?: boolean };
+    assert.equal(uncertainReplay.reconciliationRequired, true);
+    assert.equal(providerCalls, 2);
 
     const expiredKey = randomUUID();
     await prisma.invoiceEmailDeliveryAttempt.create({
@@ -560,10 +585,12 @@ test("workspace login, switching, creation, and dashboard data remain owner-scop
     });
     const expiredRetryResponse = await fetch(emailUrl, {
       method: "POST",
-      headers: { cookie, "Idempotency-Key": expiredKey }
+      headers: stateHeaders(csrf, cookie, { "Idempotency-Key": expiredKey })
     });
     assert.equal(expiredRetryResponse.status, 409);
-    assert.equal(providerCalls, 3);
+    const expiredReplay = await expiredRetryResponse.json() as { reconciliationRequired?: boolean };
+    assert.equal(expiredReplay.reconciliationRequired, true);
+    assert.equal(providerCalls, 2);
   } finally {
     globalThis.fetch = originalFetch;
     env.gmailTokenEncryptionKey = originalEncryptionKey;
@@ -575,7 +602,7 @@ test("workspace login, switching, creation, and dashboard data remain owner-scop
   assert.ok(secondWorkspaceInvoice);
   const crossWorkspacePaymentResponse = await fetch(`${baseUrl}/api/invoices/${secondWorkspaceInvoice.id}/mark-paid`, {
     method: "POST",
-    headers: { cookie }
+    headers: stateHeaders(csrf, cookie)
   });
   assert.equal(crossWorkspacePaymentResponse.status, 404);
 
@@ -584,13 +611,13 @@ test("workspace login, switching, creation, and dashboard data remain owner-scop
 
   const forbiddenSwitch = await fetch(`${baseUrl}/api/workspaces/${outsiderWorkspace.id}/select`, {
     method: "POST",
-    headers: { cookie }
+    headers: stateHeaders(csrf, cookie)
   });
   assert.equal(forbiddenSwitch.status, 404);
 
   const switchResponse = await fetch(`${baseUrl}/api/workspaces/${secondWorkspace.id}/select`, {
     method: "POST",
-    headers: { cookie }
+    headers: stateHeaders(csrf, cookie)
   });
   assert.equal(switchResponse.status, 200);
   const switchedCookie = switchResponse.headers.get("set-cookie")?.split(";")[0];
@@ -605,7 +632,7 @@ test("workspace login, switching, creation, and dashboard data remain owner-scop
 
   const createWorkspaceResponse = await fetch(`${baseUrl}/api/workspaces`, {
     method: "POST",
-    headers: { cookie: switchedCookie, "content-type": "application/json" },
+    headers: stateHeaders(csrf, switchedCookie, { "content-type": "application/json" }),
     body: JSON.stringify({ name: "New workspace" })
   });
   assert.equal(createWorkspaceResponse.status, 201);
@@ -630,7 +657,7 @@ test("workspace login, switching, creation, and dashboard data remain owner-scop
 
   const logoutResponse = await fetch(`${baseUrl}/api/auth/logout`, {
     method: "POST",
-    headers: { cookie: createdCookie }
+    headers: stateHeaders(csrf, createdCookie)
   });
   assert.equal(logoutResponse.status, 200);
   const revokedSessionResponse = await fetch(`${baseUrl}/api/auth/me`, { headers: { cookie: createdCookie } });

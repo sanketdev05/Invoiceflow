@@ -6,8 +6,10 @@ import { requireAuth, AuthedRequest } from "../middleware/auth.js";
 import { getPaginationMetadata, paginationQuerySchema } from "../utils/pagination.js";
 import { EmailVerificationPurpose } from "@prisma/client";
 import { createEmailVerification } from "../services/emailVerificationService.js";
+import { createRateLimit } from "../middleware/rateLimit.js";
 
 const router = Router();
+const clientVerificationRateLimit = createRateLimit({ scope: "client:email-verification-request", limit: 5, windowMs: 60 * 60 * 1000 });
 
 const clientListQuerySchema = paginationQuerySchema.extend({
   search: z.string().trim().max(100).optional()
@@ -61,18 +63,22 @@ router.post("/", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
   res.status(201).json({ client, verificationEmailSent });
 }));
 
-router.post("/:id/email-verification/request", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
+router.post("/:id/email-verification/request", requireAuth, clientVerificationRateLimit, asyncHandler(async (req: AuthedRequest, res) => {
   const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
   const client = await prisma.client.findFirst({
     where: { id, workspaceId: req.auth!.workspaceId }
   });
   if (!client) return res.status(404).json({ message: "Client not found" });
-  await createEmailVerification({
-    purpose: EmailVerificationPurpose.CLIENT,
-    email: client.email,
-    clientId: client.id
-  });
-  res.json({ sent: true, email: client.email });
+  try {
+    await createEmailVerification({
+      purpose: EmailVerificationPurpose.CLIENT,
+      email: client.email,
+      clientId: client.id
+    });
+    res.json({ sent: true, email: client.email });
+  } catch {
+    res.status(503).json({ sent: false, message: "Transactional email delivery is unavailable." });
+  }
 }));
 
 export default router;

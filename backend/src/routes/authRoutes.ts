@@ -7,6 +7,7 @@ import {
   clearAuthCookie,
   createAuthSessionRecord,
   hashPassword,
+  passwordBytes,
   revokeAuthSession,
   setAuthCookie,
   signAuthToken,
@@ -25,9 +26,10 @@ const router = Router();
 const loginRateLimit = createRateLimit({ scope: "auth:login", limit: 10, windowMs: 15 * 60 * 1000 });
 const registrationRateLimit = createRateLimit({ scope: "auth:register", limit: 5, windowMs: 60 * 60 * 1000 });
 const passwordResetRequestRateLimit = createRateLimit({ scope: "auth:password-reset-request", limit: 5, windowMs: 60 * 60 * 1000 });
+const emailVerificationRequestRateLimit = createRateLimit({ scope: "auth:email-verification-request", limit: 5, windowMs: 60 * 60 * 1000 });
 const passwordSchema = z.string()
   .max(72)
-  .refine((password) => Buffer.byteLength(password, "utf8") <= 72, "Password must not exceed 72 UTF-8 bytes.");
+  .refine((password) => passwordBytes(password) <= 72, "Password must not exceed 72 UTF-8 bytes.");
 
 router.get("/csrf", csrfTokenResponse);
 
@@ -136,13 +138,17 @@ router.post("/login", loginRateLimit, asyncHandler(async (req, res) => {
   });
 }));
 
-router.post("/email-verification/request", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
+router.post("/email-verification/request", requireAuth, emailVerificationRequestRateLimit, asyncHandler(async (req: AuthedRequest, res) => {
   const user = await prisma.user.findUnique({ where: { id: req.auth!.userId } });
   if (!user) return res.status(404).json({ message: "User not found" });
   const email = user.pendingEmail || user.email;
   const purpose = user.pendingEmail ? EmailVerificationPurpose.EMAIL_CHANGE : EmailVerificationPurpose.ACCOUNT;
-  await createEmailVerification({ purpose, email, userId: user.id });
-  res.json({ sent: true, email });
+  try {
+    await createEmailVerification({ purpose, email, userId: user.id });
+    res.json({ sent: true, email });
+  } catch {
+    res.status(503).json({ sent: false, message: "Transactional email delivery is unavailable." });
+  }
 }));
 
 router.get("/email-verification/verify/:token", asyncHandler(async (req, res) => {
@@ -157,11 +163,15 @@ router.post("/password-reset/request", passwordResetRequestRateLimit, asyncHandl
   }).strict().parse(req.body);
   const user = await prisma.user.findUnique({ where: { email: input.email } });
   if (user) {
-    await createEmailVerification({
-      purpose: EmailVerificationPurpose.PASSWORD_RESET,
-      email: user.email,
-      userId: user.id
-    });
+    try {
+      await createEmailVerification({
+        purpose: EmailVerificationPurpose.PASSWORD_RESET,
+        email: user.email,
+        userId: user.id
+      });
+    } catch {
+      // Preserve the public enumeration-safe response on delivery outages.
+    }
   }
   res.json({ sent: true });
 }));
@@ -169,7 +179,10 @@ router.post("/password-reset/request", passwordResetRequestRateLimit, asyncHandl
 router.post("/password-reset/reset", asyncHandler(async (req, res) => {
   const input = z.object({
     token: z.string().min(20).max(512),
-    newPassword: z.string().min(8).max(72)
+    newPassword: z.string().min(8).max(72).refine(
+      (password) => passwordBytes(password) <= 72,
+      "Password must not exceed 72 UTF-8 bytes."
+    )
   }).strict().parse(req.body);
   await resetPasswordWithToken(input.token, input.newPassword);
   res.json({ reset: true });

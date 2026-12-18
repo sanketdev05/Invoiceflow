@@ -1,5 +1,5 @@
 import { Response, Router } from "express";
-import { InvoiceEmailDeliveryAttempt } from "@prisma/client";
+import { InvoiceEmailDeliveryAttempt, InvoiceStatus } from "@prisma/client";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import { prisma } from "../lib/prisma.js";
@@ -19,10 +19,10 @@ import {
 import { currencyCodeSchema } from "../utils/validation.js";
 import { getPaginationMetadata, paginationQuerySchema } from "../utils/pagination.js";
 import { setDownloadCacheHeaders } from "../middleware/security.js";
+import { getInvoiceUsage, getInvoiceUsagePeriod } from "../services/invoiceUsageService.js";
 
 const router = Router();
 const deliveryLeaseMs = 60_000;
-const gmailSafeRetryWindowMs = 23 * 60 * 60 * 1000;
 const invoiceEmailLimit = 20;
 const invoiceEmailWindowMs = 24 * 60 * 60 * 1000;
 
@@ -167,6 +167,10 @@ const invoiceSchema = z.object({
 }).strict();
 const invoiceUpdateSchema = z.object({ dueDate: z.union([dateOnlySchema, z.null()]) }).strict();
 
+router.get("/usage", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
+  res.json(await getInvoiceUsage(req.auth!.workspaceId));
+}));
+
 export async function createInvoiceWithinEntitlementLimit(
   workspaceId: string,
   input: z.infer<typeof invoiceSchema>
@@ -183,15 +187,11 @@ export async function createInvoiceWithinEntitlementLimit(
     ]);
     if (entitlements.invoiceLimit !== null) {
       const now = new Date();
-      let periodStart: Date;
-      let periodEnd: Date;
-      if (entitlements.planKey !== "FREE" && subscription?.currentPeriodStart && subscription.currentPeriodEnd) {
-        periodStart = subscription.currentPeriodStart;
-        periodEnd = subscription.currentPeriodEnd;
-      } else {
-        periodStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-        periodEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
-      }
+      const { periodStart, periodEnd } = getInvoiceUsagePeriod(
+        entitlements.planKey,
+        subscription,
+        now
+      );
       const count = await transaction.invoice.count({
         where: { workspaceId, issuedAt: { gte: periodStart, lt: periodEnd } }
       });
@@ -220,6 +220,8 @@ export async function createInvoiceWithinEntitlementLimit(
 router.get("/", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
   const { page, pageSize } = paginationQuerySchema.parse(req.query);
   const where = { workspaceId: req.auth!.workspaceId };
+  const now = new Date();
+  const todayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
   const [invoices, totalItems, overdueCount] = await Promise.all([
     prisma.invoice.findMany({
       where,
@@ -229,10 +231,25 @@ router.get("/", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
       take: pageSize
     }),
     prisma.invoice.count({ where }),
-    prisma.invoice.count({ where: { ...where, status: "OVERDUE" } })
+    prisma.invoice.count({
+      where: {
+        ...where,
+        status: { in: [InvoiceStatus.SENT, InvoiceStatus.OVERDUE] },
+        dueDate: { lt: todayStart }
+      }
+    })
   ]);
+  const overdueInvoices = invoices.map((invoice) => ({
+    ...invoice,
+    status:
+      (invoice.status === "SENT" || invoice.status === "OVERDUE")
+      && invoice.dueDate
+      && invoice.dueDate < todayStart
+        ? "OVERDUE"
+        : invoice.status
+  }));
   res.json({
-    invoices,
+    invoices: overdueInvoices,
     stats: { totalInvoices: totalItems, overdueInvoices: overdueCount },
     pagination: getPaginationMetadata(page, pageSize, totalItems)
   });
@@ -343,14 +360,13 @@ router.post("/:id/send", requireAuth, asyncHandler(async (req: AuthedRequest, re
     if (!delivery) throw new Error("Invoice email delivery attempt disappeared.");
   }
 
-  if (delivery.status === "UNCERTAIN" && delivery.providerAttemptedAt) {
-    const retryDeadline = delivery.providerAttemptedAt.getTime() + gmailSafeRetryWindowMs;
-    if (now.getTime() >= retryDeadline) {
-      return res.status(409).json({
-        deliveryStatus: "UNCERTAIN",
-        message: "Gmail's safe retry window has passed. Check Sent Mail before asking support to resolve this attempt."
-      });
-    }
+  if (delivery.status === "UNCERTAIN") {
+    return res.status(409).json({
+      deliveryStatus: "UNCERTAIN",
+      retryWithSameKey: false,
+      reconciliationRequired: true,
+      message: "Gmail's response was uncertain. This send will not be repeated automatically. Reconcile the attempt before starting another send."
+    });
   }
 
   const pdf = await renderInvoicePdf(invoice);
@@ -452,9 +468,10 @@ router.post("/:id/send", requireAuth, asyncHandler(async (req: AuthedRequest, re
           message: `This invoice email was already accepted by Gmail for ${invoice.client.email}.`
         });
       }
-      return res.status(error.retryable ? 502 : 422).json({
+      return res.status(error.retryable ? 409 : 422).json({
         deliveryStatus: latest?.status ?? (error.retryable ? "UNCERTAIN" : "FAILED"),
         retryWithNewKey: !error.retryable,
+        reconciliationRequired: !!error.retryable,
         message: error.message
       });
     }
