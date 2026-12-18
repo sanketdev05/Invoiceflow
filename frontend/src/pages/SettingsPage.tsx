@@ -14,6 +14,7 @@ export default function SettingsPage() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState("");
+  const [gmail, setGmail] = useState<{ connected: boolean; email: string | null; status: string } | null>(null);
 
   useEffect(() => {
     setName(user?.name ?? "");
@@ -23,6 +24,49 @@ export default function SettingsPage() {
   useEffect(() => {
     setWorkspaceName(workspace?.name ?? "");
   }, [workspace]);
+
+  useEffect(() => {
+    const loadGmail = async () => {
+      try {
+        const connection = await api<{ connected: boolean; email: string | null; status: string }>("/api/gmail/connection");
+        setGmail(connection);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Could not load Gmail connection");
+      }
+    };
+    void loadGmail();
+    const callback = new URLSearchParams(window.location.search).get("gmail");
+    if (callback === "connected") setMessage("Gmail connected for this workspace.");
+    if (callback === "denied") setError("Gmail connection was cancelled.");
+    if (callback === "scope") setError("Gmail send permission was not granted.");
+    if (callback === "refresh") setError("Google did not return a refresh permission. Reconnect Gmail and approve access.");
+    if (callback === "invalid") setError("This Gmail connection request was invalid or expired.");
+    if (callback === "error") setError("Gmail connection failed. Try connecting again.");
+  }, []);
+
+  const connectGmail = async () => {
+    setBusy("gmail"); setError(""); setMessage("");
+    try {
+      const result = await api<{ authorizationUrl: string }>("/api/gmail/connect", { method: "POST" });
+      window.location.assign(result.authorizationUrl);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not start Gmail connection");
+      setBusy("");
+    }
+  };
+
+  const disconnectGmail = async () => {
+    setBusy("gmail"); setError(""); setMessage("");
+    try {
+      await api("/api/gmail/connection", { method: "DELETE" });
+      setGmail({ connected: false, email: null, status: "DISCONNECTED" });
+      setMessage("Gmail disconnected.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not disconnect Gmail");
+    } finally {
+      setBusy("");
+    }
+  };
 
   const saveProfile = async (event: FormEvent) => {
     event.preventDefault();
@@ -131,6 +175,29 @@ export default function SettingsPage() {
             {workspaces.length > 1 && <div className="muted">This workspace belongs to your account.</div>}
             <button className="btn" disabled={busy === "workspace"}>{busy === "workspace" ? "Saving..." : "Save workspace"}</button>
           </form>
+        </section>
+
+        <section className="card stack">
+          <h3>Gmail delivery</h3>
+          {gmail?.connected ? (
+            <>
+              <div className="notice">
+                <strong>Connected</strong>
+                <div className="muted">{gmail.email}</div>
+              </div>
+              <p className="muted">This workspace sends invoice PDFs from this Gmail account.</p>
+              <button className="btn secondary" disabled={busy === "gmail"} onClick={() => void disconnectGmail()}>
+                {busy === "gmail" ? "Disconnecting..." : "Disconnect Gmail"}
+              </button>
+            </>
+          ) : (
+            <>
+              <p className="muted">Connect your own Gmail account to send invoice PDFs for this workspace.</p>
+              <button className="btn" disabled={busy === "gmail"} onClick={() => void connectGmail()}>
+                {busy === "gmail" ? "Opening Google..." : "Connect Gmail"}
+              </button>
+            </>
+          )}
         </section>
       </div>
     </div>

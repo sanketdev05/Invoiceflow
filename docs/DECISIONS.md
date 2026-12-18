@@ -131,8 +131,8 @@ This document records decisions made by the user and by the AI assistant during 
 - **Prisma CLI audit warnings**: `npm audit --omit=dev` reported high issues in Prisma CLI toolchain (`effect` via `@prisma/config`/`prisma`). `npm audit fix --force` suggests downgrading Prisma, which conflicts with latest-stable upgrade. Runtime app code was not downgraded.
 - **No live DB E2E run**: builds/typechecks/prisma validate passed, but no live Postgres migration/runtime flow was executed in this session.
 - **Invoice limit rule**: Free plans use calendar-month invoice counting and paid plans use synchronized Stripe subscription period boundaries. A dedicated billing-period usage ledger remains future work.
-- **Invoice PDF/email delivery implemented narrowly**: PDFKit and Resend support invoice downloads and confirmed email sending; subscription-event email and delivery tracking remain future work.
-- **Focused tests added**: PDF generation and Resend request behavior have unit tests; broader API/UI coverage remains future work.
+- **Invoice PDF/email delivery implemented narrowly**: PDFKit supports invoice downloads and confirmed Gmail PDF sending; subscription-event email and delivery webhooks remain future work.
+- **Focused tests added**: PDF generation and mocked Gmail MIME/request behavior have unit tests; broader OAuth/UI coverage remains future work.
 - **Commit granularity limitation**: because files were modified before any initial commit, historical separation of "bugfix vs dep upgrade" inside same file is imperfect unless reconstructing old versions.
 
 ## Stripe billing integration

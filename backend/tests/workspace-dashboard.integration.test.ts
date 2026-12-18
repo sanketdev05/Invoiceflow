@@ -7,6 +7,7 @@ import { createApp } from "../src/app.js";
 import { env } from "../src/config/env.js";
 import { prisma } from "../src/lib/prisma.js";
 import { hashPassword } from "../src/utils/auth.js";
+import { encryptToken } from "../src/services/gmailService.js";
 
 const testDatabaseUrl = process.env.TEST_DATABASE_URL;
 const applicationDatabaseUrl = process.env.DATABASE_URL;
@@ -435,18 +436,39 @@ test("workspace login, switching, creation, and dashboard data remain owner-scop
     }
   });
   const originalFetch = globalThis.fetch;
-  const originalEmailProvider = env.emailProvider;
-  const originalResendApiKey = env.resendApiKey;
+  const originalEncryptionKey = env.gmailTokenEncryptionKey;
   let providerCalls = 0;
-  const providerKeys: string[] = [];
-  env.emailProvider = "resend";
-  env.resendApiKey = "test-resend-key";
+  env.gmailTokenEncryptionKey = Buffer.alloc(32, 7).toString("base64");
+  await prisma.gmailConnection.upsert({
+    where: { workspaceId: firstWorkspace.id },
+    create: {
+      workspaceId: firstWorkspace.id,
+      ownerId: firstWorkspace.ownerId,
+      googleAccountId: "google-test-account",
+      email: "sender@example.test",
+      encryptedAccessToken: encryptToken("test-access-token"),
+      encryptedRefreshToken: encryptToken("test-refresh-token"),
+      accessTokenExpiresAt: new Date(Date.now() + 60 * 60 * 1000),
+      scopes: "https://www.googleapis.com/auth/gmail.send",
+      status: "CONNECTED"
+    },
+    update: {
+      ownerId: firstWorkspace.ownerId,
+      googleAccountId: "google-test-account",
+      email: "sender@example.test",
+      encryptedAccessToken: encryptToken("test-access-token"),
+      encryptedRefreshToken: encryptToken("test-refresh-token"),
+      accessTokenExpiresAt: new Date(Date.now() + 60 * 60 * 1000),
+      scopes: "https://www.googleapis.com/auth/gmail.send",
+      status: "CONNECTED",
+      revokedAt: null
+    }
+  });
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    if (url === "https://api.resend.com/emails") {
+    if (url === "https://gmail.googleapis.com/gmail/v1/users/me/messages/send") {
       providerCalls += 1;
-      providerKeys.push(new Headers(init?.headers).get("Idempotency-Key") ?? "");
-      return new Response(JSON.stringify({ id: `resend-message-${providerCalls}` }), { status: 200 });
+      return new Response(JSON.stringify({ id: `gmail-message-${providerCalls}` }), { status: 200 });
     }
     return originalFetch(input, init);
   }) as typeof fetch;
@@ -461,14 +483,14 @@ test("workspace login, switching, creation, and dashboard data remain owner-scop
     assert.equal(firstEmailResponse.status, 200);
     const firstEmail = await firstEmailResponse.json() as { deliveryStatus: string; providerMessageId: string };
     assert.equal(firstEmail.deliveryStatus, "ACCEPTED");
-    assert.equal(firstEmail.providerMessageId, "resend-message-1");
+    assert.equal(firstEmail.providerMessageId, "gmail-message-1");
     assert.equal(providerCalls, 1);
 
     const savedDelivery = await prisma.invoiceEmailDeliveryAttempt.findUnique({
       where: { workspaceId_idempotencyKey: { workspaceId: firstWorkspace.id, idempotencyKey: emailIdempotencyKey } }
     });
     assert.equal(savedDelivery?.status, "ACCEPTED");
-    assert.equal(savedDelivery?.providerMessageId, "resend-message-1");
+    assert.equal(savedDelivery?.providerMessageId, "gmail-message-1");
 
     await prisma.invoice.update({
       where: { id: emailInvoice.id },
@@ -481,21 +503,20 @@ test("workspace login, switching, creation, and dashboard data remain owner-scop
     assert.equal(replayedEmailResponse.status, 200);
     const replayedEmail = await replayedEmailResponse.json() as { invoice: { status: string }; providerMessageId: string };
     assert.equal(replayedEmail.invoice.status, "SENT");
-    assert.equal(replayedEmail.providerMessageId, "resend-message-1");
+    assert.equal(replayedEmail.providerMessageId, "gmail-message-1");
     assert.equal(providerCalls, 1);
 
-    const intentionalResendKey = randomUUID();
-    const intentionalResendResponse = await fetch(emailUrl, {
+    const intentionalGmailKey = randomUUID();
+    const intentionalGmailResponse = await fetch(emailUrl, {
       method: "POST",
-      headers: { cookie, "Idempotency-Key": intentionalResendKey }
+      headers: { cookie, "Idempotency-Key": intentionalGmailKey }
     });
-    assert.equal(intentionalResendResponse.status, 200);
+    assert.equal(intentionalGmailResponse.status, 200);
     assert.equal(providerCalls, 2);
-    assert.equal(providerKeys[0], savedDelivery?.id);
-    const intentionalResend = await prisma.invoiceEmailDeliveryAttempt.findUnique({
-      where: { workspaceId_idempotencyKey: { workspaceId: firstWorkspace.id, idempotencyKey: intentionalResendKey } }
+    const intentionalGmail = await prisma.invoiceEmailDeliveryAttempt.findUnique({
+      where: { workspaceId_idempotencyKey: { workspaceId: firstWorkspace.id, idempotencyKey: intentionalGmailKey } }
     });
-    assert.equal(providerKeys[1], intentionalResend?.id);
+    assert.equal(intentionalGmail?.providerMessageId, "gmail-message-2");
 
     const uncertainKey = randomUUID();
     await prisma.invoiceEmailDeliveryAttempt.create({
@@ -545,8 +566,7 @@ test("workspace login, switching, creation, and dashboard data remain owner-scop
     assert.equal(providerCalls, 3);
   } finally {
     globalThis.fetch = originalFetch;
-    env.emailProvider = originalEmailProvider;
-    env.resendApiKey = originalResendApiKey;
+    env.gmailTokenEncryptionKey = originalEncryptionKey;
   }
 
   const secondWorkspaceInvoice = await prisma.invoice.findUnique({

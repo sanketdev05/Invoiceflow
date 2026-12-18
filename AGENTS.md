@@ -79,7 +79,7 @@ npm run preview
 - **Prisma 7 runtime** requires a driver adapter; backend uses `@prisma/adapter-pg` in `backend/src/lib/prisma.ts` and `backend/prisma/seed.ts`.
 - **Backend TypeScript** uses `NodeNext` module resolution; relative imports in backend `.ts` source use `.js` extensions.
 - **Stripe is the only runtime billing provider**. Production requires live Stripe credentials and configured Price IDs; retain the `MOCK` enum only for historical billing records and audit history.
-- Invoice PDFs and email delivery are implemented with PDFKit and Resend; configure `RESEND_API_KEY` and a verified `EMAIL_FROM` in `backend/.env`. Email notifications for subscription events, billing-period metering, and advanced reporting remain simplified.
+- Invoice PDFs are implemented with PDFKit. Invoice email delivery uses workspace-owned Gmail OAuth credentials and the Gmail API; configure Google OAuth credentials and `GMAIL_TOKEN_ENCRYPTION_KEY` in `backend/.env`. Email notifications for subscription events, billing-period metering, and advanced reporting remain simplified.
 - **Existing database migrations**: a populated schema without matching Prisma migration history is not automatically adopted; `prisma migrate deploy` reports P3005 and requires a deliberate baseline. Do not reset or baseline a valuable database without verifying its schema, migration history, and backup.
 - **Invoice workspace constraint**: the migration rolls back its DDL if existing invoices mismatch their clients' workspaces. Correct any offending data and explicitly resolve a recorded failed migration before retrying; do not modify an existing database without approval.
 - **Auth sessions**: JWTs must reference a persisted, unexpired, unrevoked `AuthSession`; logout revokes only that session. Registration and workspace provisioning must create the initial subscription in the same transaction as the workspace.
@@ -97,7 +97,7 @@ npm run preview
 - For review tasks, follow [docs/code-review-guidelines.md](docs/code-review-guidelines.md); this document governs review findings only and does not replace these change/workflow instructions.
 - Preserve Stripe webhook idempotency, workspace/customer/subscription identity checks, immediate customer cancellation, and provider cancellation before grace-period downgrade.
 - Keep webhook processing idempotent (`WebhookEvent.provider + externalId` unique).
-- Keep invoice email delivery idempotent: persist each attempt and provider message ID before reconciling invoice state, and reuse the attempt ID as Resend's idempotency key.
+- Keep invoice email delivery idempotent: persist each attempt and provider message ID before reconciling invoice state, and never automatically retry a Gmail request after its outcome becomes uncertain.
 - Keep plan/entitlement checks server-side; frontend gating is UX only.
 - When upgrading dependencies, check breaking changes (Prisma, Express, React Router, TypeScript module resolution, Vite).
 - Prefer small, verifiable changes; run targeted builds/typechecks.

@@ -64,6 +64,8 @@ model User {
   notifications      Notification[]
   authSessions       AuthSession[]
   emailVerifications EmailVerification[]
+  gmailConnections   GmailConnection[]
+  gmailOAuthStates   GmailOAuthState[]
 }
 
 model AuthSession {
@@ -86,6 +88,8 @@ model Workspace {
   subscription    Subscription?
   clients         Client[]
   invoices        Invoice[]
+  gmailConnection GmailConnection?
+  gmailOAuthStates GmailOAuthState[]
   createdAt       DateTime         @default(now())
   updatedAt       DateTime         @updatedAt
 
@@ -257,4 +261,46 @@ model EmailVerification {
 
   @@index([userId, expiresAt])
   @@index([clientId, expiresAt])
+}
+
+enum GmailConnectionStatus {
+  CONNECTED
+  REVOKED
+  EXPIRED
+}
+
+model GmailConnection {
+  id                     String                @id @default(cuid())
+  workspaceId            String                @unique
+  workspace              Workspace             @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  ownerId                String
+  owner                  User                  @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  googleAccountId        String
+  email                  String
+  encryptedAccessToken   String
+  encryptedRefreshToken  String?
+  accessTokenExpiresAt   DateTime?
+  scopes                 String
+  status                 GmailConnectionStatus @default(CONNECTED)
+  revokedAt              DateTime?
+  lastUsedAt             DateTime?
+  createdAt              DateTime              @default(now())
+  updatedAt              DateTime              @updatedAt
+
+  @@index([ownerId, status])
+  @@index([workspaceId, status])
+}
+
+model GmailOAuthState {
+  id          String    @id @default(cuid())
+  stateHash   String    @unique
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  expiresAt   DateTime
+  consumedAt  DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([userId, workspaceId, expiresAt])
 }

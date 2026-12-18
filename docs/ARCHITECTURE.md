@@ -69,7 +69,9 @@ PostgreSQL
 - **Notification**: user-facing in-app notification records.
 - **Client**: workspace client records; `(workspaceId, id)` is a composite unique key for workspace-scoped invoice references.
 - **Invoice**: workspace/client invoice records; a composite foreign key ensures the client and invoice share a workspace, and invoice numbers are unique per workspace.
-- **InvoiceEmailDeliveryAttempt**: durable send attempts with a workspace-scoped request key, a unique active-attempt lock per invoice, request hash, status, and Resend message ID. Accepted IDs are persisted before invoice status reconciliation; ambiguous requests reuse the provider key and are blocked after its safe retry window.
+- **GmailConnection**: workspace-owned Google Gmail sender credentials, with encrypted access/refresh tokens, connected email, scopes, and status.
+- **GmailOAuthState**: short-lived signed OAuth state binding a Gmail authorization to an authenticated user and workspace.
+- **InvoiceEmailDeliveryAttempt**: durable send attempts with a workspace-scoped request key, a unique active-attempt lock per invoice, request hash, status, and Gmail message ID. Accepted IDs are persisted before invoice status reconciliation; ambiguous requests reuse the provider key and are blocked after its safe retry window.
 
 ### Important enums
 
@@ -175,7 +177,11 @@ PostgreSQL
 - `GET /api/invoices?page=1&pageSize=50` (returns `invoices`, workspace stats, and pagination metadata)
 - `POST /api/invoices`
 - `PATCH /api/invoices/:id` (update due date for unpaid invoices)
-- `POST /api/invoices/:id/send` (Resend email with generated PDF attachment; requires a UUID `Idempotency-Key` header and configured sender/API key)
+- `POST /api/invoices/:id/send` (Gmail email with generated PDF attachment; requires a UUID `Idempotency-Key` header and the workspace owner's Gmail connection)
+- `GET /api/gmail/connection`
+- `POST /api/gmail/connect`
+- `GET /api/gmail/oauth/callback`
+- `DELETE /api/gmail/connection`
 - `POST /api/invoices/:id/mark-paid` (records a manual payment status/date; does not collect money)
 - `POST /api/invoices/:id/pdf` (generates and downloads a PDF)
 
@@ -199,7 +205,7 @@ On SIGINT/SIGTERM, the process stops the grace-period timer, closes the HTTP ser
 - **DashboardPage**: greeting and actions, first-run steps, business metrics, currency-scoped revenue chart, recent invoices, and compact plan usage.
 - **BillingPage**: plans, Stripe Checkout, payment-method management, immediate cancellation, notifications.
 - **ClientsPage**: create/search clients and navigate server-paginated results.
-- **InvoicesPage**: create invoices with due dates, navigate paginated results, search the client selector, edit due dates on unpaid invoices, download PDFs, and send confirmed Resend emails with PDF attachments.
+- **InvoicesPage**: create invoices with due dates, navigate paginated results, search the client selector, edit due dates on unpaid invoices, download PDFs, and send confirmed Gmail emails with PDF attachments.
 - **AnalyticsPage**: gated summary/export; Business-plan status counts are presented as a chart and table, not raw JSON.
 
 ## Responsiveness

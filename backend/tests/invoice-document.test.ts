@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  deliverInvoiceEmail,
-  InvoiceEmailError,
   prepareInvoiceEmail,
   renderInvoicePdf
 } from "../src/services/invoiceDelivery.js";
+import {
+  buildMimeMessage,
+  deliverGmailMessage,
+  GmailConnectionError
+} from "../src/services/gmailService.js";
 
 const invoice = {
   number: "INV-1234ABCD",
@@ -41,7 +44,7 @@ test("renders a PDF invoice document", async () => {
   assert.equal(retryHash, firstHash);
 });
 
-test("sends a PDF attachment through the Resend API", async () => {
+test("sends a PDF MIME attachment through the Gmail API", async () => {
   const pdf = Buffer.from("%PDF-test");
   const { payload, requestHash } = prepareInvoiceEmail({
     from: "InvoiceFlow <billing@example.test>",
@@ -52,31 +55,32 @@ test("sends a PDF attachment through the Resend API", async () => {
   });
   let requestUrl = "";
   let requestInit: RequestInit | undefined;
-  const messageId = await deliverInvoiceEmail({
-    apiKey: "test-key",
-    idempotencyKey: "delivery-attempt-123",
-    payload
-  }, async (input, init) => {
+  const rawMime = buildMimeMessage({
+    from: "sender@example.test",
+    to: payload.to[0],
+    subject: payload.subject,
+    text: payload.text,
+    filename: payload.attachments[0].filename,
+    pdf
+  });
+  const messageId = await deliverGmailMessage("test-access-token", rawMime, async (input, init) => {
     requestUrl = String(input);
     requestInit = init;
-    return new Response(JSON.stringify({ id: "email_123" }), { status: 200 });
+    return new Response(JSON.stringify({ id: "gmail-message-123" }), { status: 200 });
   });
 
-  assert.equal(requestUrl, "https://api.resend.com/emails");
-  assert.equal(messageId, "email_123");
-  assert.equal(new Headers(requestInit?.headers).get("authorization"), "Bearer test-key");
-  assert.equal(new Headers(requestInit?.headers).get("idempotency-key"), "delivery-attempt-123");
+  assert.equal(requestUrl, "https://gmail.googleapis.com/gmail/v1/users/me/messages/send");
+  assert.equal(messageId, "gmail-message-123");
+  assert.equal(new Headers(requestInit?.headers).get("authorization"), "Bearer test-access-token");
   assert.equal(requestHash.length, 64);
-  const body = JSON.parse(String(requestInit?.body)) as {
-    to: string[];
-    attachments: { filename: string; content: string }[];
-  };
-  assert.deepEqual(body.to, ["client@example.test"]);
-  assert.equal(body.attachments[0].filename, "INV-1234ABCD.pdf");
-  assert.equal(body.attachments[0].content, pdf.toString("base64"));
+  const body = JSON.parse(String(requestInit?.body)) as { raw: string };
+  const decodedMime = Buffer.from(body.raw, "base64url").toString("utf8");
+  assert.match(decodedMime, /To: client@example\.test/);
+  assert.match(decodedMime, /INV-1234ABCD\.pdf/);
+  assert.match(decodedMime, /JVBERi10ZXN0/);
 });
 
-test("reports Resend delivery errors", async () => {
+test("reports Gmail delivery errors", async () => {
   const { payload } = prepareInvoiceEmail({
     from: "InvoiceFlow <billing@example.test>",
     to: "client@example.test",
@@ -85,16 +89,23 @@ test("reports Resend delivery errors", async () => {
     pdf: Buffer.from("%PDF-test")
   });
   await assert.rejects(
-    deliverInvoiceEmail({
-      apiKey: "test-key",
-      idempotencyKey: "delivery-attempt-123",
-      payload
-    }, async () => new Response(JSON.stringify({ message: "Sender is not verified" }), { status: 422 })),
-    /Sender is not verified/
+    deliverGmailMessage(
+      "test-access-token",
+      buildMimeMessage({
+        from: "sender@example.test",
+        to: payload.to[0],
+        subject: payload.subject,
+        text: payload.text,
+        filename: payload.attachments[0].filename,
+        pdf: Buffer.from("%PDF-test")
+      }),
+      async () => new Response(JSON.stringify({ error: { message: "Invalid sender" } }), { status: 400 })
+    ),
+    /Invalid sender/
   );
 });
 
-test("classifies Resend rejections separately from ambiguous responses", async () => {
+test("classifies Gmail rejections separately from ambiguous responses", async () => {
   const { payload } = prepareInvoiceEmail({
     from: "InvoiceFlow <billing@example.test>",
     to: "client@example.test",
@@ -102,18 +113,24 @@ test("classifies Resend rejections separately from ambiguous responses", async (
     workspaceName: "InvoiceFlow Studio",
     pdf: Buffer.from("%PDF-test")
   });
-  const input = {
-    apiKey: "test-key",
-    idempotencyKey: "delivery-attempt-123",
-    payload
-  };
+  const rawMime = buildMimeMessage({
+    from: "sender@example.test",
+    to: payload.to[0],
+    subject: payload.subject,
+    text: payload.text,
+    filename: payload.attachments[0].filename,
+    pdf: Buffer.from("%PDF-test")
+  });
 
   await assert.rejects(
-    deliverInvoiceEmail(input, async () => new Response(JSON.stringify({ message: "Invalid sender" }), { status: 422 })),
-    (error: Error) => error instanceof InvoiceEmailError && !error.retryable
+    deliverGmailMessage("test-access-token", rawMime, async () => new Response(
+      JSON.stringify({ error: { message: "Invalid sender" } }),
+      { status: 400 }
+    )),
+    (error: Error) => error instanceof GmailConnectionError && !error.retryable
   );
   await assert.rejects(
-    deliverInvoiceEmail(input, async () => new Response("temporary outage", { status: 503 })),
-    (error: Error) => error instanceof InvoiceEmailError && error.retryable
+    deliverGmailMessage("test-access-token", rawMime, async () => new Response("temporary outage", { status: 503 })),
+    (error: Error) => error instanceof GmailConnectionError && error.retryable
   );
 });

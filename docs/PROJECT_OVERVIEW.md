@@ -42,15 +42,15 @@ Some capabilities remain intentionally simplified while the core billing and inv
 - **Notifications**: in-app notifications; optional email stub on payment failure.
 - **Dashboard**: all-plan operational metrics, a currency-scoped 12-month paid-revenue chart, recent invoices, and first-run guidance.
 - **Currency handling**: Dashboard and gated Analytics totals are scoped to one selected currency; the app does not convert or sum different currencies together.
-- **Clients/Invoices**: create/list with page-number pagination (default 50, maximum 100); client search is server-side. Due dates can be edited on unpaid invoices. Owners can record that a sent or overdue invoice was paid (this does not collect money). Invoice PDFs download directly and can be attached to a Resend email after recipient confirmation.
+- **Clients/Invoices**: create/list with page-number pagination (default 50, maximum 100); client search is server-side. Due dates can be edited on unpaid invoices. Owners can record that a sent or overdue invoice was paid (this does not collect money). Invoice PDFs download directly and can be attached to a Gmail email after the workspace owner connects Gmail.
 - **Input validation**: Zod request failures return structured 400 responses; invoice amount bounds match PostgreSQL `Int`, and invoice currencies are validated against supported ISO 4217 codes.
 - **Analytics**: database aggregates provide the currency-scoped financial summary and Business-plan invoice counts by status shown as a chart and table; the analytics-gated CSV export streams the full workspace in batches of 500.
 - **Operations**: `/api/health` is a liveness check; `/api/ready` verifies database connectivity. SIGINT/SIGTERM stop the grace-period timer, close HTTP intake, and disconnect Prisma after active requests drain.
 
 ### Stubbed / simplified
 
-- **Subscription email notifications**: remain stubbed; invoice delivery uses Resend.
-- **Invoice delivery tracking**: attempts and Resend message IDs are persisted with idempotent retries; ambiguous attempts beyond the provider retry window need manual reconciliation. Bounce handling and delivery webhooks are not implemented.
+- **Subscription email notifications**: remain stubbed; invoice delivery uses Gmail OAuth.
+- **Invoice delivery tracking**: attempts and Gmail message IDs are persisted with idempotent retries; ambiguous attempts beyond the provider retry window need manual reconciliation. Bounce handling and delivery webhooks are not implemented.
 - **Stripe integration**: hosted subscription checkout, webhook verification/event reconciliation, customer cancellation, and optional payment-method portal; test/live Stripe account configuration is external.
 - **Invoice limit enforcement**: Free plans use calendar-month counting; paid plans use synchronized Stripe billing periods.
 - **Stripe test/live account setup and webhook delivery** must be configured outside the application.
@@ -137,9 +137,11 @@ See [backend/.env.example](../backend/.env.example). Key variables:
 | `STRIPE_PRICE_PRO_ID` | Monthly USD Stripe Price for PRO             | empty in development     |
 | `STRIPE_PRICE_BUSINESS_ID` | Monthly USD Stripe Price for BUSINESS  | empty in development     |
 | `STRIPE_BILLING_PORTAL_CONFIGURATION_ID` | Optional payment-only portal configuration | empty |
-| `EMAIL_PROVIDER`      | Invoice email provider (`resend`)           | `resend`                 |
-| `RESEND_API_KEY`      | Resend API key for invoice delivery         | empty; configure locally |
-| `EMAIL_FROM`          | Verified sender identity for invoice emails | `InvoiceFlow <...>`      |
+| `BACKEND_URL`         | Public backend URL for OAuth callbacks      | `http://localhost:4000`  |
+| `GOOGLE_CLIENT_ID`    | Google OAuth Web client ID                  | empty; configure locally |
+| `GOOGLE_CLIENT_SECRET`| Google OAuth Web client secret              | empty; keep in `.env`    |
+| `GOOGLE_OAUTH_REDIRECT_URL` | Gmail OAuth callback URL              | `<BACKEND_URL>/api/gmail/oauth/callback` |
+| `GMAIL_TOKEN_ENCRYPTION_KEY` | Base64-encoded 32-byte AES key        | empty; configure locally |
 | `TRUSTED_PROXIES`     | Comma-separated reverse-proxy IP allowlist | empty (no trusted proxies) |
 
 Production and staging startup require a valid HTTPS `CLIENT_URL`, PostgreSQL `DATABASE_URL`, a non-default `JWT_SECRET` of at least 32 bytes, and all four Stripe settings. Production also requires an `sk_live_` key. Unknown providers and mock billing are rejected.

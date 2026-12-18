@@ -37,6 +37,19 @@ export function loadEnv(source: NodeJS.ProcessEnv) {
     throw new Error("CLIENT_URL must use HTTPS in production and staging.");
   }
 
+  const backendUrl = source.BACKEND_URL
+    ?? source.RENDER_EXTERNAL_URL
+    ?? (isProduction ? parsedClientUrl.origin : "http://localhost:4000");
+  let parsedBackendUrl: URL;
+  try {
+    parsedBackendUrl = new URL(backendUrl);
+  } catch {
+    throw new Error("BACKEND_URL must be a valid URL.");
+  }
+  if (isProduction && parsedBackendUrl.protocol !== "https:") {
+    throw new Error("BACKEND_URL must use HTTPS in production and staging.");
+  }
+
   const databaseUrl = required(
     source,
     "DATABASE_URL",
@@ -104,6 +117,26 @@ export function loadEnv(source: NodeJS.ProcessEnv) {
     }
   }
 
+  const googleClientId = source.GOOGLE_CLIENT_ID ?? source.BETTER_AUTH_GOOGLE_CLIENT_ID ?? "";
+  const googleClientSecret = source.GOOGLE_CLIENT_SECRET ?? source.BETTER_AUTH_GOOGLE_CLIENT_SECRET ?? "";
+  const googleOAuthRedirectUrl = source.GOOGLE_OAUTH_REDIRECT_URL
+    ?? `${parsedBackendUrl.origin}/api/gmail/oauth/callback`;
+  try {
+    const parsedRedirect = new URL(googleOAuthRedirectUrl);
+    if (isProduction && parsedRedirect.protocol !== "https:") {
+      throw new Error("GOOGLE_OAUTH_REDIRECT_URL must use HTTPS in production and staging.");
+    }
+  } catch {
+    throw new Error("GOOGLE_OAUTH_REDIRECT_URL must be a valid URL.");
+  }
+  const gmailTokenEncryptionKey = source.GMAIL_TOKEN_ENCRYPTION_KEY ?? "";
+  if (gmailTokenEncryptionKey) {
+    const key = Buffer.from(gmailTokenEncryptionKey, "base64");
+    if (key.length !== 32) {
+      throw new Error("GMAIL_TOKEN_ENCRYPTION_KEY must be a base64-encoded 32-byte key.");
+    }
+  }
+
   const port = Number(source.PORT ?? 4000);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error("PORT must be an integer between 1 and 65535.");
@@ -118,6 +151,7 @@ export function loadEnv(source: NodeJS.ProcessEnv) {
     port,
     nodeEnv,
     clientUrl,
+    backendUrl,
     databaseUrl,
     databaseSslMode: sslMode?.toLowerCase(),
     trustedProxies,
@@ -131,9 +165,10 @@ export function loadEnv(source: NodeJS.ProcessEnv) {
     stripePriceProId,
     stripePriceBusinessId,
     stripeBillingPortalConfigurationId,
-    emailProvider: (source.EMAIL_PROVIDER ?? "resend").toLowerCase(),
-    emailFrom: source.EMAIL_FROM ?? "InvoiceFlow <no-reply@invoiceflow.local>",
-    resendApiKey: source.RESEND_API_KEY ?? ""
+    googleClientId,
+    googleClientSecret,
+    googleOAuthRedirectUrl,
+    gmailTokenEncryptionKey
   };
 }
 

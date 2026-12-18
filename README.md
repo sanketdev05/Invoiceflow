@@ -11,7 +11,7 @@ InvoiceFlow is a SaaS billing and invoicing platform for freelancers and small b
 - **Feature gating**: Plan/status-based entitlements for analytics, branding, team/advanced features, and invoice limits.
 - **Clients and invoices**: Page-number list pagination (50 items by default, 100 maximum); client search is applied server-side.
 - **Analytics**: Database aggregates for summaries and full-workspace CSV exports streamed in bounded batches.
-- **Invoices**: Client-scoped invoice creation with due dates, editable due dates on unpaid invoices, generated PDF downloads, and confirmed Resend email delivery with PDF attachments.
+- **Invoices**: Client-scoped invoice creation with due dates, editable due dates on unpaid invoices, generated PDF downloads, and confirmed Gmail email delivery with PDF attachments.
 - **Notifications**: In-app notifications; subscription payment-failure email remains a stub.
 - **Operations**: Liveness and database-backed readiness endpoints; graceful shutdown stops the grace-period timer, drains HTTP requests, and disconnects Prisma.
 
@@ -118,7 +118,7 @@ Production startup requires all four Stripe settings and a live `sk_live_` key. 
 
 ## Email provider notes
 
-Invoice email delivery uses Resend. Set `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, and a verified `EMAIL_FROM` in `backend/.env`; see [backend/.env.example](backend/.env.example). Sending requires an explicit confirmation in the UI and attaches the generated invoice PDF. Each send requires a UUID `Idempotency-Key`; attempts and Resend message IDs are persisted. Uncertain attempts reuse the same key and are blocked after Resend's safe retry window. Subscription payment-failure emails remain stubbed.
+Invoice email delivery uses each workspace owner's connected Gmail account. Configure Google OAuth credentials and `GMAIL_TOKEN_ENCRYPTION_KEY` in `backend/.env`; see [backend/.env.example](backend/.env.example). Open **Settings** and choose **Connect Gmail** to request the `gmail.send` scope. Sending requires explicit confirmation and attaches the generated invoice PDF. Each send requires a UUID `Idempotency-Key`; attempts and Gmail message IDs are persisted. Uncertain attempts reuse the same key and are not automatically retried. Subscription payment-failure emails remain stubbed.
 
 ## Current product limitations
 

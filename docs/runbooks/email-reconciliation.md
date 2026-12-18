@@ -2,7 +2,7 @@
 
 ## Scope
 
-Use for accepted, ambiguous, failed, or delayed invoice email attempts. This runbook does not resend a message solely because application status is uncertain.
+Use for accepted, ambiguous, failed, or delayed Gmail invoice email attempts. This runbook does not resend a message solely because application status is uncertain. Check the workspace owner's Sent Mail when possible, then update or reconcile only with the operator's approval.
 
 ## Triage
 

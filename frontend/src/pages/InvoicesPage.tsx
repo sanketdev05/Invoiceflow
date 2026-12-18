@@ -158,7 +158,7 @@ export default function InvoicesPage() {
       }
       if (result.deliveryStatus === "ACCEPTED") {
         localStorage.removeItem(storageKey);
-        setMessage(result.message || "Invoice email accepted by Resend.");
+        setMessage(result.message || "Invoice email accepted by Gmail.");
         await load();
       } else {
         setMessage(result.message || "Invoice email is still processing. Retry this same send request shortly.");
@@ -324,7 +324,7 @@ export default function InvoicesPage() {
           )}
           <details className="demo-details">
             <summary>About payment actions</summary>
-            <p className="muted">Mark paid records that you received payment; it does not collect money. Email delivery requires a configured Resend account.</p>
+            <p className="muted">Mark paid records that you received payment; it does not collect money. Email delivery requires a Gmail account connected in Settings.</p>
           </details>
         </section>
         <section className="card stack">

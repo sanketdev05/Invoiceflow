@@ -16,7 +16,7 @@ This document captures known gaps, constraints, and recommended next steps for I
 - Grace-period enforcement path
 - Plan-based entitlement checks on server
 - Responsive frontend layout for mobile through large screens
-- Invoice PDF generation and Resend email delivery with a PDF attachment
+- Invoice PDF generation and Gmail OAuth email delivery with a PDF attachment
 - Due dates on creation and editing for unpaid invoices
 - Backend/frontend build and typecheck pass on upgraded dependencies
 
@@ -64,7 +64,7 @@ The Prisma `BillingProvider` enum retains `MOCK` so existing historical billing 
 | Area | Issue | Risk | Suggested direction |
 |---|---|---|---|
 | Invoice limit | Free plans use calendar-month counting; paid plans use the stored Stripe period when available | Billing-period accuracy depends on Stripe period fields staying synchronized | Add a dedicated usage ledger if usage must be retained independently of subscription period changes |
-| Invoice delivery | Attempts and provider IDs are persisted; ambiguous outcomes past Resend's idempotency window need manual reconciliation, and delivery/bounce events are not tracked | Uncertain sends require operator follow-up; bounces may go unnoticed | Add provider delivery webhooks and a supported reconciliation workflow |
+| Invoice delivery | Attempts and Gmail message IDs are persisted; ambiguous outcomes past Gmail's retry window need manual reconciliation, and delivery/bounce events are not tracked | Uncertain sends require operator follow-up; bounces may go unnoticed | Add Gmail/delivery webhooks and a supported reconciliation workflow |
 | Invoice template | Uses current workspace/client/invoice fields only | Cannot show issuer address, logo, tax, or payment instructions | Add invoice/business profile fields before expanding the PDF template |
 | Auth/security | No account lockout, MFA, password reset, or session-management UI; auth rate limits remain IP-based and fixed-window | Abuse/security gaps, including distributed attacks and shared-NAT effects | Add account recovery, MFA/session controls, and deployment-specific trusted-proxy monitoring |
 | Observability | Structured request logs and request IDs exist; external dashboards, alerting, and tracing are not configured | Harder to detect incidents and investigate trends in production | Add centralized log ingestion, metrics, alerting, and error tracking |

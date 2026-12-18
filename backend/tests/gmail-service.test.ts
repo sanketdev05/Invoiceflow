@@ -1,0 +1,55 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { env } from "../src/config/env.js";
+import {
+  buildGmailAuthorizationUrl,
+  decryptToken,
+  deliverGmailMessage,
+  encryptToken,
+  GmailConnectionError,
+  gmailSendScope,
+  oauthStateHash
+} from "../src/services/gmailService.js";
+
+test("Gmail OAuth request contains only the send scope", () => {
+  const originalClientId = env.googleClientId;
+  env.googleClientId = "test-google-client";
+  const url = new URL(buildGmailAuthorizationUrl("test-state"));
+  assert.equal(url.searchParams.get("scope"), gmailSendScope);
+  assert.equal(url.searchParams.get("state"), "test-state");
+  assert.equal(url.searchParams.get("access_type"), "offline");
+  env.googleClientId = originalClientId;
+});
+
+test("Gmail OAuth state and tokens use one-way or encrypted storage", () => {
+  const originalKey = env.gmailTokenEncryptionKey;
+  env.gmailTokenEncryptionKey = Buffer.alloc(32, 5).toString("base64");
+  const encrypted = encryptToken("refresh-secret");
+  assert.notEqual(encrypted, "refresh-secret");
+  assert.equal(decryptToken(encrypted), "refresh-secret");
+  assert.equal(oauthStateHash("state-a").length, 64);
+  assert.notEqual(oauthStateHash("state-a"), "state-a");
+  env.gmailTokenEncryptionKey = originalKey;
+});
+
+test("Gmail send distinguishes revoked, rejected, and uncertain responses", async () => {
+  const mime = "From: sender@example.test\r\nTo: client@example.test\r\nSubject: Test\r\n";
+  await assert.rejects(
+    deliverGmailMessage("token", mime, async () => new Response(
+      JSON.stringify({ error: { message: "Invalid credentials" } }),
+      { status: 401 }
+    )),
+    (error: Error) => error instanceof GmailConnectionError && error.revoked
+  );
+  await assert.rejects(
+    deliverGmailMessage("token", mime, async () => new Response(
+      JSON.stringify({ error: { message: "Insufficient permission" } }),
+      { status: 403 }
+    )),
+    (error: Error) => error instanceof GmailConnectionError && !error.retryable
+  );
+  await assert.rejects(
+    deliverGmailMessage("token", mime, async () => new Response("unavailable", { status: 503 })),
+    (error: Error) => error instanceof GmailConnectionError && error.retryable
+  );
+});

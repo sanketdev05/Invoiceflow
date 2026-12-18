@@ -6,20 +6,23 @@ import { prisma } from "../lib/prisma.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { requireAuth, AuthedRequest } from "../middleware/auth.js";
 import { getWorkspaceEntitlements } from "../services/entitlementService.js";
-import { env } from "../config/env.js";
 import {
-  deliverInvoiceEmail,
-  InvoiceEmailError,
   prepareInvoiceEmail,
   renderInvoicePdf
 } from "../services/invoiceDelivery.js";
+import {
+  buildMimeMessage,
+  deliverGmailMessage,
+  getGmailAccessToken,
+  GmailConnectionError
+} from "../services/gmailService.js";
 import { currencyCodeSchema } from "../utils/validation.js";
 import { getPaginationMetadata, paginationQuerySchema } from "../utils/pagination.js";
 import { setDownloadCacheHeaders } from "../middleware/security.js";
 
 const router = Router();
 const deliveryLeaseMs = 60_000;
-const resendSafeRetryWindowMs = 23 * 60 * 60 * 1000;
+const gmailSafeRetryWindowMs = 23 * 60 * 60 * 1000;
 const invoiceEmailLimit = 20;
 const invoiceEmailWindowMs = 24 * 60 * 60 * 1000;
 
@@ -90,7 +93,7 @@ async function respondForExistingDelivery(
       invoice: updatedInvoice,
       deliveryStatus: "ACCEPTED",
       providerMessageId: delivery.providerMessageId,
-      message: `This invoice email was already accepted by Resend for ${invoice.client.email}.`
+      message: `This invoice email was already accepted by Gmail for ${invoice.client.email}.`
     });
     return true;
   }
@@ -98,7 +101,7 @@ async function respondForExistingDelivery(
     res.status(422).json({
       deliveryStatus: "FAILED",
       retryWithNewKey: true,
-      message: delivery.errorMessage || "Resend rejected this invoice email. Start a new send after resolving the error."
+      message: delivery.errorMessage || "Gmail rejected this invoice email. Start a new send after resolving the error."
     });
     return true;
   }
@@ -275,8 +278,18 @@ router.post("/:id/send", requireAuth, asyncHandler(async (req: AuthedRequest, re
   if (invoice.status === "PAID" || invoice.status === "VOID") {
     return res.status(409).json({ message: "Paid or void invoices cannot be sent." });
   }
-  if (env.emailProvider !== "resend" || !env.resendApiKey) {
-    return res.status(503).json({ message: "Email delivery is not configured. Set EMAIL_PROVIDER=resend and configure RESEND_API_KEY in the backend environment." });
+  const gmailConnection = await prisma.gmailConnection.findFirst({
+    where: {
+      workspaceId: invoice.workspaceId,
+      ownerId: req.auth!.userId,
+      status: "CONNECTED"
+    }
+  });
+  if (!gmailConnection) {
+    return res.status(409).json({
+      deliveryStatus: "FAILED",
+      message: "Connect Gmail in Settings before sending invoice emails."
+    });
   }
 
   if (!delivery) {
@@ -331,18 +344,18 @@ router.post("/:id/send", requireAuth, asyncHandler(async (req: AuthedRequest, re
   }
 
   if (delivery.status === "UNCERTAIN" && delivery.providerAttemptedAt) {
-    const retryDeadline = delivery.providerAttemptedAt.getTime() + resendSafeRetryWindowMs;
+    const retryDeadline = delivery.providerAttemptedAt.getTime() + gmailSafeRetryWindowMs;
     if (now.getTime() >= retryDeadline) {
       return res.status(409).json({
         deliveryStatus: "UNCERTAIN",
-        message: "Resend's safe idempotency retry window has passed. Check Resend activity before asking support to resolve this attempt."
+        message: "Gmail's safe retry window has passed. Check Sent Mail before asking support to resolve this attempt."
       });
     }
   }
 
   const pdf = await renderInvoicePdf(invoice);
   const { payload, requestHash } = prepareInvoiceEmail({
-    from: env.emailFrom,
+    from: gmailConnection.email,
     to: invoice.client.email,
     invoiceNumber: invoice.number,
     workspaceName: invoice.workspace.name,
@@ -382,7 +395,7 @@ router.post("/:id/send", requireAuth, asyncHandler(async (req: AuthedRequest, re
         invoice: updatedInvoice,
         deliveryStatus: "ACCEPTED",
         providerMessageId: latest.providerMessageId,
-        message: `This invoice email was already accepted by Resend for ${invoice.client.email}.`
+        message: `This invoice email was already accepted by Gmail for ${invoice.client.email}.`
       });
     }
     return res.status(202).json({
@@ -393,13 +406,28 @@ router.post("/:id/send", requireAuth, asyncHandler(async (req: AuthedRequest, re
 
   let providerMessageId: string;
   try {
-    providerMessageId = await deliverInvoiceEmail({
-      apiKey: env.resendApiKey,
-      idempotencyKey: delivery.id,
-      payload
+    const accessToken = await getGmailAccessToken(gmailConnection);
+    const rawMime = buildMimeMessage({
+      from: gmailConnection.email,
+      to: payload.to[0],
+      subject: payload.subject,
+      text: payload.text,
+      filename: payload.attachments[0].filename,
+      pdf
+    });
+    providerMessageId = await deliverGmailMessage(accessToken, rawMime);
+    await prisma.gmailConnection.updateMany({
+      where: { id: gmailConnection.id },
+      data: { lastUsedAt: new Date() }
     });
   } catch (error) {
-    if (error instanceof InvoiceEmailError) {
+    if (error instanceof GmailConnectionError) {
+      if (error.revoked) {
+        await prisma.gmailConnection.updateMany({
+          where: { id: gmailConnection.id, status: "CONNECTED" },
+          data: { status: "REVOKED", revokedAt: new Date(), encryptedAccessToken: "", encryptedRefreshToken: null }
+        });
+      }
       await prisma.invoiceEmailDeliveryAttempt.updateMany({
         where: { id: delivery.id, status: "PROCESSING" },
         data: {
@@ -421,7 +449,7 @@ router.post("/:id/send", requireAuth, asyncHandler(async (req: AuthedRequest, re
           invoice: updatedInvoice,
           deliveryStatus: "ACCEPTED",
           providerMessageId: latest.providerMessageId,
-          message: `This invoice email was already accepted by Resend for ${invoice.client.email}.`
+          message: `This invoice email was already accepted by Gmail for ${invoice.client.email}.`
         });
       }
       return res.status(error.retryable ? 502 : 422).json({
