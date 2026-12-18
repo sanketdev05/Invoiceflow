@@ -47,15 +47,27 @@ This document captures known gaps, constraints, and recommended next steps for I
 - **Vite 8/React 19**: verify plugin compatibility when upgrading; keep `frontend/src/vite-env.d.ts`.
 - **Express 5**: `req.params` values may be typed as `string | string[]`; normalize where needed.
 
+## Historical billing status
+
+The Prisma `BillingProvider` enum retains `MOCK` so existing historical billing rows and audit records remain valid. It is not a runtime provider: configuration rejects mock billing, mock checkout and webhook controls do not exist, and Stripe is the only supported runtime provider. Legacy mock-paid subscriptions are converted by the Stripe migration; that migration does not remove retained `WebhookEvent` history or the enum value.
+
+## Operational runbooks
+
+- [Migration and rollback](runbooks/migration-rollback.md)
+- [Billing incident handling](runbooks/billing-incidents.md)
+- [Database recovery](runbooks/database-recovery.md)
+- [Email reconciliation](runbooks/email-reconciliation.md)
+- [Secret rotation](runbooks/secret-rotation.md)
+
 ## Known issues / technical debt
 
 | Area | Issue | Risk | Suggested direction |
 |---|---|---|---|
-| Invoice limit | Uses total invoice count, not billing period | Incorrect enforcement over time | Add billing-period metering table/window based on subscription period |
+| Invoice limit | Free plans use calendar-month counting; paid plans use the stored Stripe period when available | Billing-period accuracy depends on Stripe period fields staying synchronized | Add a dedicated usage ledger if usage must be retained independently of subscription period changes |
 | Invoice delivery | Attempts and provider IDs are persisted; ambiguous outcomes past Resend's idempotency window need manual reconciliation, and delivery/bounce events are not tracked | Uncertain sends require operator follow-up; bounces may go unnoticed | Add provider delivery webhooks and a supported reconciliation workflow |
 | Invoice template | Uses current workspace/client/invoice fields only | Cannot show issuer address, logo, tax, or payment instructions | Add invoice/business profile fields before expanding the PDF template |
-| Auth/security | No CSRF token/account lockout or full production hardening; auth rate limits are IP-based and fixed-window | Abuse/security gaps, including distributed attacks and shared-NAT effects | Add CSRF strategy as needed, audit logging, password reset flows, session-management UI, and deployment-specific trusted-proxy configuration |
-| Observability | Console logs only | Hard to debug production | Add structured logging, request IDs, error tracking, metrics |
+| Auth/security | No account lockout, MFA, password reset, or session-management UI; auth rate limits remain IP-based and fixed-window | Abuse/security gaps, including distributed attacks and shared-NAT effects | Add account recovery, MFA/session controls, and deployment-specific trusted-proxy monitoring |
+| Observability | Structured request logs and request IDs exist; external dashboards, alerting, and tracing are not configured | Harder to detect incidents and investigate trends in production | Add centralized log ingestion, metrics, alerting, and error tracking |
 | Tests | Focused PostgreSQL integration coverage includes workspace/dashboard isolation, auth and email limits, webhook retries/concurrency, grace-period recovery, and invoice-limit concurrency | Most browser/UI flows and provider integrations remain untested | Add focused integration/E2E tests for remaining billing lifecycle and entitlements flows |
 | Webhook processing | Minimal processing error handling | Failed events may need replay strategy | Persist processing errors/retries/dead-letter workflow |
 | Workspace collaboration | Users can own multiple private workspaces, but cannot share them | Product limitation | Add invitations, roles, and workspace membership model if team collaboration is required |

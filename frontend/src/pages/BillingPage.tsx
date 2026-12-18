@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
+import ConfirmationDialog from "../components/ConfirmationDialog";
 
 type PlanKey = "FREE" | "PRO" | "BUSINESS";
 type SubscriptionStatus = "INCOMPLETE" | "ACTIVE" | "PAST_DUE" | "CANCELED" | "TRIALING";
@@ -70,6 +71,7 @@ export default function BillingPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
+  const [cancelConfirmationOpen, setCancelConfirmationOpen] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -155,11 +157,7 @@ export default function BillingPage() {
               <button
                 className="btn secondary"
                 disabled={!!busy}
-                onClick={() => {
-                  if (window.confirm("Cancel this subscription immediately and move the workspace to the Free plan?")) {
-                    void billingAction("/api/billing/cancel", "cancel");
-                  }
-                }}
+                onClick={() => setCancelConfirmationOpen(true)}
               >
                 {busy === "cancel" ? "Canceling..." : "Cancel subscription"}
               </button>
@@ -205,6 +203,19 @@ export default function BillingPage() {
           <div key={n.id} className="notice"><strong>{n.title}</strong><div className="muted">{n.message}</div></div>
         ))}
       </div>
+      <ConfirmationDialog
+        open={cancelConfirmationOpen}
+        title="Cancel subscription?"
+        description="Cancel this subscription immediately and move the workspace to the Free plan?"
+        confirmLabel="Cancel subscription"
+        destructive
+        busy={busy === "cancel"}
+        onCancel={() => setCancelConfirmationOpen(false)}
+        onConfirm={() => {
+          setCancelConfirmationOpen(false);
+          void billingAction("/api/billing/cancel", "cancel");
+        }}
+      />
     </div>
   );
 }

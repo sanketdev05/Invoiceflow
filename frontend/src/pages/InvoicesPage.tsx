@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { api, getCsrfToken } from "../api/client";
 import { formatDateOnly, formatMoney } from "../utils/format";
 import { PaginationControls, PaginationInfo } from "../components/PaginationControls";
+import ConfirmationDialog from "../components/ConfirmationDialog";
 
 type Client = { id: string; name: string; email: string };
 type Invoice = {
@@ -45,6 +46,11 @@ export default function InvoicesPage() {
   const [savingDueDateId, setSavingDueDateId] = useState("");
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [confirmation, setConfirmation] = useState<
+    | { kind: "send"; invoice: Invoice; description: string }
+    | { kind: "markPaid"; invoice: Invoice }
+    | null
+  >(null);
 
   const load = async (
     invoicePage = invoicePagination.page,
@@ -127,11 +133,15 @@ export default function InvoicesPage() {
     const prompt = previousKey
       ? `Retry the pending send for ${invoice.number} to ${invoice.client.email}? The same request key will be reused.`
       : `Send ${invoice.number} to ${invoice.client.email} with the invoice PDF attached?`;
-    if (!window.confirm(prompt)) return;
+    setConfirmation({ kind: "send", invoice, description: prompt });
+  };
 
+  const confirmSendInvoice = async (invoice: Invoice) => {
     setError("");
     setMessage("");
+    const storageKey = `invoiceflow:invoice-send:${invoice.id}`;
     try {
+      const previousKey = localStorage.getItem(storageKey);
       const idempotencyKey = previousKey || crypto.randomUUID();
       if (!previousKey) localStorage.setItem(storageKey, idempotencyKey);
       const csrfToken = await getCsrfToken();
@@ -241,12 +251,28 @@ export default function InvoicesPage() {
   };
 
   const markPaid = async (invoice: Invoice) => {
-    if (!window.confirm("Record this invoice as paid? This will not collect payment.")) return;
-    await action(`/api/invoices/${invoice.id}/mark-paid`);
+    setConfirmation({ kind: "markPaid", invoice });
   };
 
   return (
     <div className="stack page-stack">
+      <ConfirmationDialog
+        open={confirmation !== null}
+        title={confirmation?.kind === "send" ? "Send invoice email?" : "Record invoice as paid?"}
+        description={confirmation?.kind === "send"
+          ? confirmation.description
+          : "Record this invoice as paid? This will not collect payment."}
+        confirmLabel={confirmation?.kind === "send" ? "Send invoice" : "Mark paid"}
+        destructive={confirmation?.kind === "markPaid"}
+        onCancel={() => setConfirmation(null)}
+        onConfirm={() => {
+          if (!confirmation) return;
+          const confirmed = confirmation;
+          setConfirmation(null);
+          if (confirmed.kind === "send") void confirmSendInvoice(confirmed.invoice);
+          else void action(`/api/invoices/${confirmed.invoice.id}/mark-paid`);
+        }}
+      />
       <header className="page-heading">
         <div><h2>Invoices</h2><p className="muted">Create, review, and follow up on client invoices.</p></div>
       </header>

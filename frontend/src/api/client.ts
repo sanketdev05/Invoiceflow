@@ -4,8 +4,17 @@ export async function getCsrfToken(): Promise<string> {
   if (!csrfTokenPromise) {
     csrfTokenPromise = fetch("/api/auth/csrf", { credentials: "include" })
       .then(async (res) => {
-        if (!res.ok) throw new Error("Could not initialize request security");
-        const data = await res.json() as { csrfToken: string };
+        const text = await res.text();
+        let data: { csrfToken?: string; message?: string } | null = null;
+        if (text) {
+          try {
+            data = JSON.parse(text) as { csrfToken?: string; message?: string };
+          } catch {
+            data = null;
+          }
+        }
+        if (!res.ok) throw new Error(data?.message || "Could not initialize request security");
+        if (!data?.csrfToken) throw new Error("Could not initialize request security");
         return data.csrfToken;
       })
       .catch((error) => {
@@ -32,7 +41,14 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
   });
 
   const text = await res.text();
-  const data = text ? JSON.parse(text) : null;
+  let data: { message?: string } | null = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = null;
+    }
+  }
   if (!res.ok) {
     const message = data?.message || `Request failed: ${res.status}`;
     throw new Error(message);
