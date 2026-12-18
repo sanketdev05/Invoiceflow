@@ -1,4 +1,5 @@
 ﻿import { env } from "../config/env.js";
+import { logger } from "../utils/logger.js";
 
 export interface EmailMessage {
   to: string;
@@ -13,7 +14,7 @@ export interface EmailProvider {
 
 class StubEmailProvider implements EmailProvider {
   async send(message: EmailMessage): Promise<void> {
-    console.log("[EMAIL:STUB]", {
+    logger.info("email_stub_send", {
       from: env.emailFrom,
       to: message.to,
       subject: message.subject,
@@ -27,7 +28,8 @@ class UnconfiguredEmailProvider implements EmailProvider {
   constructor(private readonly providerName: string) { }
 
   async send(message: EmailMessage): Promise<void> {
-    console.warn(`[EMAIL:${this.providerName.toUpperCase()}] Provider not configured. Falling back to stub log.`, {
+    logger.warn("email_provider_unconfigured", {
+      provider: this.providerName,
       to: message.to,
       subject: message.subject
     });

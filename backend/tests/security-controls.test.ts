@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { BillingProvider } from "@prisma/client";
 import { test } from "node:test";
 import { loadEnv } from "../src/config/env.js";
+import { shouldUseSecureCookie } from "../src/utils/auth.js";
 import { normalizedBillingEventSchema } from "../src/billing/types.js";
 import {
   assertWebhookIdentity,
@@ -12,7 +13,7 @@ const productionConfig: NodeJS.ProcessEnv = {
   NODE_ENV: "production",
   BILLING_PROVIDER: "stripe",
   CLIENT_URL: "https://app.example.test",
-  DATABASE_URL: "postgresql://invoiceflow:secret@localhost:5432/invoiceflow",
+  DATABASE_URL: "postgresql://invoiceflow:secret@localhost:5432/invoiceflow?sslmode=require",
   JWT_SECRET: "a".repeat(32),
   STRIPE_SECRET_KEY: `sk_live_${"a".repeat(32)}`,
   STRIPE_WEBHOOK_SECRET: `whsec_${"b".repeat(32)}`,
@@ -66,6 +67,24 @@ test("staging accepts Stripe test credentials while retaining required configura
     NODE_ENV: "staging",
     STRIPE_SECRET_KEY: `sk_test_${"a".repeat(32)}`
   }));
+  assert.equal(shouldUseSecureCookie("staging"), true);
+  assert.equal(shouldUseSecureCookie("development"), false);
+});
+
+test("production and staging validate PostgreSQL TLS and trusted proxy allowlists", () => {
+  assert.throws(
+    () => loadEnv({ ...productionConfig, DATABASE_URL: "postgresql://invoiceflow:secret@localhost:5432/invoiceflow" }),
+    /sslmode=require/
+  );
+  assert.doesNotThrow(() => loadEnv({
+    ...productionConfig,
+    DATABASE_URL: "postgresql://invoiceflow:secret@db.example.test:5432/invoiceflow?sslmode=require",
+    TRUSTED_PROXIES: "127.0.0.1,::1"
+  }));
+  assert.throws(
+    () => loadEnv({ ...productionConfig, TRUSTED_PROXIES: "proxy.internal" }),
+    /comma-separated IP addresses/
+  );
 });
 
 test("mock and unknown billing providers are rejected", () => {

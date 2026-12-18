@@ -1,6 +1,7 @@
 import { BillingProvider, SubscriptionStatus } from "@prisma/client";
 import { prisma } from "../lib/prisma.js";
 import { cancelPastDueSubscription } from "../services/subscriptionService.js";
+import { logger } from "../utils/logger.js";
 
 export async function enforceGracePeriods() {
   const now = new Date();
@@ -32,7 +33,7 @@ export function startGracePeriodJob(intervalMs = 60_000) {
     let run: Promise<void>;
     run = enforceGracePeriods()
       .then(() => undefined)
-      .catch((err) => console.error("Grace period job failed", err))
+      .catch((err) => logger.error("grace_period_job_failed", { error: err instanceof Error ? err.message : String(err) }))
       .finally(() => activeRuns.delete(run));
     activeRuns.add(run);
   }, intervalMs);

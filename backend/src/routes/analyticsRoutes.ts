@@ -7,6 +7,7 @@ import { requireAuth, AuthedRequest } from "../middleware/auth.js";
 import { requireFeature } from "../middleware/requireFeature.js";
 import { getWorkspaceEntitlements } from "../services/entitlementService.js";
 import { currencyCodeSchema } from "../utils/validation.js";
+import { setDownloadCacheHeaders } from "../middleware/security.js";
 
 const router = Router();
 
@@ -61,8 +62,11 @@ router.get("/summary", requireAuth, asyncHandler(async (req: AuthedRequest, res)
   });
 }));
 
-function escapeCsv(value: string | number) {
-  const str = String(value);
+export function escapeCsv(value: string | number) {
+  let str = String(value);
+  if (typeof value === "string" && /^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
   return /[",\n\r]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
 }
 
@@ -108,6 +112,7 @@ async function* invoiceCsvRows(workspaceId: string): AsyncGenerator<string> {
 }
 
 router.get("/export", requireAuth, requireFeature("analytics"), asyncHandler(async (req: AuthedRequest, res) => {
+  setDownloadCacheHeaders(res);
   res.setHeader("Content-Type", "text/csv");
   res.setHeader("Content-Disposition", "attachment; filename=invoiceflow-report.csv");
   const rows = async function* () {

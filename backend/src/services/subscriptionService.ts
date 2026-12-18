@@ -5,6 +5,7 @@ import { env } from "../config/env.js";
 import { getBillingProvider, NormalizedBillingEvent } from "../billing/index.js";
 import { CheckoutSessionResult } from "../billing/types.js";
 import { createNotification } from "./notificationService.js";
+import { logger } from "../utils/logger.js";
 
 type WorkspaceSubscriptionStore = Pick<Prisma.TransactionClient, "plan" | "subscription">;
 
@@ -356,6 +357,8 @@ async function downgradeToFree(
       planId: freePlan.id,
       status: SubscriptionStatus.CANCELED,
       canceledAt: eventAt,
+      currentPeriodStart: null,
+      currentPeriodEnd: null,
       gracePeriodEndsAt: null,
       cancelAtPeriodEnd: false,
       lastProviderEventAt: eventAt
@@ -438,7 +441,8 @@ export async function cancelPastDueSubscription(
 }
 
 export async function processNormalizedEvent(provider: BillingProvider, event: NormalizedBillingEvent) {
-  return prisma.$transaction(async (transaction) => {
+  try {
+    return await prisma.$transaction(async (transaction) => {
     await transaction.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`${provider}:${event.id}`}, 0))`;
 
     const existing = await transaction.webhookEvent.findUnique({
@@ -579,6 +583,25 @@ export async function processNormalizedEvent(provider: BillingProvider, event: N
       data: { processedAt: new Date(), processingError: null }
     });
 
-    return { status: "processed" as const };
-  });
+      return { status: "processed" as const };
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Webhook processing failed";
+    try {
+      await prisma.webhookEvent.upsert({
+        where: { provider_externalId: { provider, externalId: event.id } },
+        create: {
+          provider,
+          externalId: event.id,
+          type: event.type,
+          payload: event as unknown as Prisma.InputJsonValue,
+          processingError: message
+        },
+        update: { processingError: message }
+      });
+    } catch (recordError) {
+      logger.error("webhook_processing_error_persist_failed", { error: recordError instanceof Error ? recordError.message : String(recordError) });
+    }
+    throw error;
+  }
 }

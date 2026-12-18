@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { api } from "../api/client";
+import { api, getCsrfToken } from "../api/client";
 import { formatDateOnly, formatMoney } from "../utils/format";
 import { PaginationControls, PaginationInfo } from "../components/PaginationControls";
 
@@ -134,10 +134,11 @@ export default function InvoicesPage() {
     try {
       const idempotencyKey = previousKey || crypto.randomUUID();
       if (!previousKey) localStorage.setItem(storageKey, idempotencyKey);
+      const csrfToken = await getCsrfToken();
       const response = await fetch(`/api/invoices/${invoice.id}/send`, {
         method: "POST",
         credentials: "include",
-        headers: { "Idempotency-Key": idempotencyKey }
+        headers: { "Idempotency-Key": idempotencyKey, "X-CSRF-Token": csrfToken }
       });
       const result = await response.json() as { message?: string; deliveryStatus?: string; retryKey?: string };
       if (result.retryKey) localStorage.setItem(storageKey, result.retryKey);
@@ -161,9 +162,11 @@ export default function InvoicesPage() {
     setError("");
     setMessage("");
     try {
+      const csrfToken = await getCsrfToken();
       const response = await fetch(`/api/invoices/${invoice.id}/pdf`, {
         method: "POST",
-        credentials: "include"
+        credentials: "include",
+        headers: { "X-CSRF-Token": csrfToken }
       });
       if (!response.ok) {
         const result = await response.json() as { message?: string };

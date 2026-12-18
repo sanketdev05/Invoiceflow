@@ -3,14 +3,15 @@ import { env } from "./config/env.js";
 import { prisma } from "./lib/prisma.js";
 import { startGracePeriodJob } from "./jobs/gracePeriodJob.js";
 import { gracefulShutdown } from "./utils/gracefulShutdown.js";
+import { logger } from "./utils/logger.js";
 
 async function main() {
   await prisma.$connect();
-  console.log("Connected to database");
+  logger.info("database_connected");
 
   const app = createApp();
   const server = app.listen(env.port, () => {
-    console.log(`InvoiceFlow backend listening on http://localhost:${env.port}`);
+    logger.info("backend_started", { port: env.port });
   });
 
   const gracePeriodJob = startGracePeriodJob();
@@ -28,9 +29,9 @@ async function main() {
 
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.once(signal, () => {
-      console.log(`Received ${signal}; shutting down gracefully`);
+      logger.info("shutdown_started", { signal });
       void shutdown().catch((err) => {
-        console.error("Graceful shutdown failed", err);
+        logger.error("graceful_shutdown_failed", { error: err instanceof Error ? err.message : String(err) });
         process.exitCode = 1;
       });
     });
@@ -38,6 +39,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.error("Failed to start backend", err);
+  logger.error("backend_start_failed", { error: err instanceof Error ? err.message : String(err) });
   process.exit(1);
 });

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import PDFDocument from "pdfkit";
+import { logger } from "../utils/logger.js";
 
 export type InvoiceDocumentData = {
   number: string;
@@ -143,7 +144,7 @@ export async function deliverInvoiceEmail(
       body: JSON.stringify(input.payload)
     });
   } catch (error) {
-    console.error("[EMAIL] Could not reach Resend", error);
+    logger.error("resend_request_failed", { error: error instanceof Error ? error.message : String(error) });
     throw new InvoiceEmailError("Could not confirm the email service response. Retry this same send request.", true);
   }
 
@@ -151,7 +152,7 @@ export async function deliverInvoiceEmail(
   try {
     responseText = await response.text();
   } catch (error) {
-    console.error("[EMAIL] Could not read the Resend response", error);
+    logger.error("resend_response_read_failed", { error: error instanceof Error ? error.message : String(error) });
     throw new InvoiceEmailError("Could not confirm the email service response. Retry this same send request.", true);
   }
   let result: ResendResponse = {};

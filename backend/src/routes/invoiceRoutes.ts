@@ -15,6 +15,7 @@ import {
 } from "../services/invoiceDelivery.js";
 import { currencyCodeSchema } from "../utils/validation.js";
 import { getPaginationMetadata, paginationQuerySchema } from "../utils/pagination.js";
+import { setDownloadCacheHeaders } from "../middleware/security.js";
 
 const router = Router();
 const deliveryLeaseMs = 60_000;
@@ -170,9 +171,27 @@ export async function createInvoiceWithinEntitlementLimit(
   return prisma.$transaction(async (transaction) => {
     await transaction.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`${workspaceId}:invoice-limit`}, 0))`;
 
-    const entitlements = await getWorkspaceEntitlements(workspaceId, transaction);
+    const [entitlements, subscription] = await Promise.all([
+      getWorkspaceEntitlements(workspaceId, transaction),
+      transaction.subscription.findUnique({
+        where: { workspaceId },
+        select: { currentPeriodStart: true, currentPeriodEnd: true }
+      })
+    ]);
     if (entitlements.invoiceLimit !== null) {
-      const count = await transaction.invoice.count({ where: { workspaceId } });
+      const now = new Date();
+      let periodStart: Date;
+      let periodEnd: Date;
+      if (entitlements.planKey !== "FREE" && subscription?.currentPeriodStart && subscription.currentPeriodEnd) {
+        periodStart = subscription.currentPeriodStart;
+        periodEnd = subscription.currentPeriodEnd;
+      } else {
+        periodStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+        periodEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+      }
+      const count = await transaction.invoice.count({
+        where: { workspaceId, issuedAt: { gte: periodStart, lt: periodEnd } }
+      });
       if (count >= entitlements.invoiceLimit) return { kind: "limited" as const, entitlements };
     }
 
@@ -221,7 +240,7 @@ router.post("/", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
   const result = await createInvoiceWithinEntitlementLimit(req.auth!.workspaceId, input);
   if (result.kind === "limited") {
     return res.status(403).json({
-      message: `Invoice limit reached for ${result.entitlements.planKey} plan (${result.entitlements.invoiceLimit}/month in plan definition; MVP uses total invoice count as stub limit). Upgrade to Pro for unlimited invoices.`,
+      message: `Invoice limit reached for ${result.entitlements.planKey} plan (${result.entitlements.invoiceLimit}/billing period). Upgrade to Pro for unlimited invoices.`,
       planKey: result.entitlements.planKey
     });
   }
@@ -491,6 +510,7 @@ router.post("/:id/pdf", requireAuth, asyncHandler(async (req: AuthedRequest, res
     data: { pdfGeneratedAt: new Date() }
   });
   const filename = `${invoice.number.replace(/[^a-zA-Z0-9._-]/g, "-")}.pdf`;
+  setDownloadCacheHeaders(res);
   res.type("application/pdf").attachment(filename).send(pdf);
 }));
 

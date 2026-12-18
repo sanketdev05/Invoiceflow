@@ -1,21 +1,84 @@
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
 
+type PlanKey = "FREE" | "PRO" | "BUSINESS";
+type SubscriptionStatus = "INCOMPLETE" | "ACTIVE" | "PAST_DUE" | "CANCELED" | "TRIALING";
+
+interface BillingPlan {
+  id: string;
+  key: PlanKey;
+  name: string;
+  description: string | null;
+  priceCents: number;
+  invoiceLimit: number | null;
+  features: {
+    analytics?: boolean;
+    customBranding?: boolean;
+    teamManagement?: boolean;
+  };
+}
+
+interface Subscription {
+  status: SubscriptionStatus;
+  plan: BillingPlan;
+  gracePeriodEndsAt: string | null;
+  providerSubscriptionId: string | null;
+  currentPeriodStart: string | null;
+  currentPeriodEnd: string | null;
+}
+
+interface Entitlements {
+  planKey: PlanKey;
+  status: SubscriptionStatus;
+  invoiceLimit: number | null;
+}
+
+interface Notification {
+  id: string;
+  title: string;
+  message: string;
+}
+
+interface BillingPlansResponse {
+  plans: BillingPlan[];
+}
+
+interface BillingSubscriptionResponse {
+  subscription: Subscription | null;
+  entitlements: Entitlements | null;
+  billingPortalAvailable: boolean;
+}
+
+interface NotificationsResponse {
+  notifications: Notification[];
+}
+
+interface CheckoutResponse {
+  checkout?: { url?: string };
+}
+
+interface BillingActionResponse {
+  url?: string;
+}
+
 export default function BillingPage() {
-  const [plans, setPlans] = useState<any[]>([]);
-  const [sub, setSub] = useState<any>(null);
-  const [entitlements, setEntitlements] = useState<any>(null);
+  const [plans, setPlans] = useState<BillingPlan[]>([]);
+  const [sub, setSub] = useState<Subscription | null>(null);
+  const [entitlements, setEntitlements] = useState<Entitlements | null>(null);
   const [billingPortalAvailable, setBillingPortalAvailable] = useState(false);
-  const [notifications, setNotifications] = useState<any[]>([]);
+  const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
 
   const load = async () => {
+    setLoading(true);
+    setError("");
     try {
       const [p, s, n] = await Promise.all([
-        api<any>("/api/billing/plans"),
-        api<any>("/api/billing/subscription"),
-        api<any>("/api/notifications")
+        api<BillingPlansResponse>("/api/billing/plans"),
+        api<BillingSubscriptionResponse>("/api/billing/subscription"),
+        api<NotificationsResponse>("/api/notifications")
       ]);
       setPlans(p.plans || []);
       setSub(s.subscription);
@@ -24,6 +87,8 @@ export default function BillingPage() {
       setNotifications(n.notifications || []);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load billing");
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -32,7 +97,7 @@ export default function BillingPage() {
   const checkout = async (planKey: "PRO" | "BUSINESS") => {
     setBusy(planKey); setError("");
     try {
-      const res = await api<any>("/api/billing/checkout", { method: "POST", body: JSON.stringify({ planKey }) });
+      const res = await api<CheckoutResponse>("/api/billing/checkout", { method: "POST", body: JSON.stringify({ planKey }) });
       const url = res.checkout?.url;
       if (url) window.location.assign(url);
       else await load();
@@ -44,7 +109,7 @@ export default function BillingPage() {
   const billingAction = async (path: string, label: string) => {
     setBusy(label); setError("");
     try {
-      const result = await api<any>(path, { method: "POST" });
+      const result = await api<BillingActionResponse>(path, { method: "POST" });
       if (result.url) window.location.assign(result.url);
       else await load();
     } catch (err) {
@@ -52,9 +117,14 @@ export default function BillingPage() {
     } finally { setBusy(""); }
   };
 
-  const paidSubscription = ["ACTIVE", "TRIALING", "PAST_DUE"].includes(sub?.status)
-    && sub?.plan?.key !== "FREE";
-  const pendingPlanKey = sub?.status === "INCOMPLETE" ? sub.plan?.key : null;
+  const paidSubscription = sub !== null
+    && ["ACTIVE", "TRIALING", "PAST_DUE"].includes(sub.status)
+    && sub.plan.key !== "FREE";
+  const pendingPlanKey = sub?.status === "INCOMPLETE" ? sub.plan.key : null;
+
+  if (loading && !sub) {
+    return <div className="card loading-card">Loading billing...</div>;
+  }
 
   return (
     <div className="stack">
@@ -118,7 +188,7 @@ export default function BillingPage() {
               <button
                 className="btn"
                 disabled={!!busy || paidSubscription || (!!pendingPlanKey && pendingPlanKey !== plan.key)}
-                onClick={() => void checkout(plan.key)}
+                onClick={() => void checkout(plan.key === "FREE" ? "PRO" : plan.key)}
               >
                 {busy === plan.key ? "Opening checkout..." : pendingPlanKey === plan.key ? `Continue ${plan.name} checkout` : paidSubscription && plan.key === sub?.plan?.key ? "Current plan" : `Choose ${plan.name}`}
               </button>

@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { test } from "node:test";
 import { createApp } from "../src/app.js";
 import { gracefulShutdown } from "../src/utils/gracefulShutdown.js";
+import { setDownloadCacheHeaders } from "../src/middleware/security.js";
 
 async function listen(app: ReturnType<typeof createApp>) {
   const server = app.listen(0, "127.0.0.1");
@@ -29,6 +30,62 @@ test("readiness reports database connectivity separately from liveness", async (
     assert.deepEqual(await readiness.json(), {
       ok: false,
       checks: { database: "unavailable" }
+    });
+
+    test("health responses include security headers and request IDs", async () => {
+      const server = await listen(createApp(async () => undefined));
+      try {
+        const response = await fetch(`${server.baseUrl}/api/health`);
+        assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+        assert.equal(response.headers.get("x-frame-options"), "DENY");
+        assert.equal(response.headers.get("referrer-policy"), "no-referrer");
+        assert.match(response.headers.get("permissions-policy") ?? "", /camera=\(\)/);
+        assert.equal((response.headers.get("content-security-policy") ?? "").includes("frame-ancestors 'none'"), true);
+        assert.equal((response.headers.get("x-request-id")?.length ?? 0) > 0, true);
+      } finally {
+        await new Promise<void>((resolve, reject) => server.server.close((error) => error ? reject(error) : resolve()));
+      }
+    });
+
+    test("PDF and CSV download responses use no-store cache controls", () => {
+      const headers = new Map<string, string>();
+      const response = {
+        setHeader(name: string, value: string) { headers.set(name.toLowerCase(), value); }
+      } as unknown as Parameters<typeof setDownloadCacheHeaders>[0];
+      setDownloadCacheHeaders(response);
+      assert.equal(headers.get("cache-control"), "no-store");
+      assert.equal(headers.get("pragma"), "no-cache");
+    });
+
+    test("state-changing API requests require a signed double-submit CSRF token", async () => {
+      const server = await listen(createApp(async () => undefined));
+      try {
+        const missing = await fetch(`${server.baseUrl}/api/auth/login`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: "test@example.test", password: "password" })
+        });
+        assert.equal(missing.status, 403);
+
+        const csrf = await fetch(`${server.baseUrl}/api/auth/csrf`);
+        assert.equal(csrf.status, 200);
+        const setCookie = csrf.headers.get("set-cookie") ?? "";
+        const cookie = setCookie.split(";")[0];
+        const token = (await csrf.json() as { csrfToken: string }).csrfToken;
+        const allowed = await fetch(`${server.baseUrl}/api/auth/login`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Cookie": cookie,
+            "Origin": "http://localhost:5173",
+            "X-CSRF-Token": token
+          },
+          body: JSON.stringify({ email: "test@example.test", password: "password" })
+        });
+        assert.notEqual(allowed.status, 403);
+      } finally {
+        await new Promise<void>((resolve, reject) => server.server.close((error) => error ? reject(error) : resolve()));
+      }
     });
   } finally {
     console.error = originalConsoleError;

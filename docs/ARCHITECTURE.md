@@ -215,6 +215,10 @@ The UI is responsive from mobile to large monitors via [frontend/src/styles/app.
 ## Security and reliability notes
 
 - Auth uses httpOnly cookies; CORS configured with credentials.
+- Production/staging require PostgreSQL `sslmode=require` or `sslmode=verify-full`; proxy trust is limited to exact IPs in `TRUSTED_PROXIES`.
+- State-changing API routes require a signed double-submit CSRF token, plus matching Origin validation.
+- API responses include security headers; PDF and CSV downloads use `Cache-Control: no-store`.
+- Request logs are structured JSON and include a request ID response/header.
 - Login and registration have PostgreSQL-backed IP rate limits. Invoice email sends are limited to 20 new idempotency keys per workspace per rolling 24 hours; same-key retries do not count again.
 - Stripe webhook signature verification with timestamp freshness, normalized payload validation, and stored provider/customer/subscription/workspace identity checks are required before processing.
 - Webhook idempotency uses unique `(provider, externalId)`.

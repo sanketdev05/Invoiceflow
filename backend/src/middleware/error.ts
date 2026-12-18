@@ -1,12 +1,13 @@
 import { NextFunction, Request, Response } from "express";
 import { Prisma } from "@prisma/client";
 import { ZodError } from "zod";
+import { logger } from "../utils/logger.js";
 
 type HttpError = Error & { status?: number; statusCode?: number };
 
 export function errorHandler(err: unknown, _req: Request, res: Response, _next: NextFunction) {
   if (res.headersSent) {
-    console.error(err);
+    logger.error("request_error_after_headers", { error: err instanceof Error ? err.message : String(err) });
     return;
   }
 
@@ -17,7 +18,7 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
     });
   }
 
-  console.error(err);
+  logger.error("request_error", { error: err instanceof Error ? err.message : String(err) });
 
   if (err instanceof Prisma.PrismaClientKnownRequestError) {
     if (err.code === "P2002") {

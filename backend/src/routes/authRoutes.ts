@@ -13,6 +13,7 @@ import {
   verifyAuthToken,
   verifyPassword
 } from "../utils/auth.js";
+import { csrfTokenResponse } from "../middleware/security.js";
 import { requireAuth, AuthedRequest } from "../middleware/auth.js";
 import { createRateLimit } from "../middleware/rateLimit.js";
 import { ensureWorkspaceSubscription } from "../services/subscriptionService.js";
@@ -24,6 +25,8 @@ const registrationRateLimit = createRateLimit({ scope: "auth:register", limit: 5
 const passwordSchema = z.string()
   .max(72)
   .refine((password) => Buffer.byteLength(password, "utf8") <= 72, "Password must not exceed 72 UTF-8 bytes.");
+
+router.get("/csrf", csrfTokenResponse);
 
 const registerSchema = z.object({
   name: z.string().trim().min(1).max(100),

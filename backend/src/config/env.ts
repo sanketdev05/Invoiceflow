@@ -1,4 +1,5 @@
 import dotenv from "dotenv";
+import { isIP } from "node:net";
 
 dotenv.config();
 
@@ -49,6 +50,20 @@ export function loadEnv(source: NodeJS.ProcessEnv) {
   }
   if (parsedDatabaseUrl.protocol !== "postgres:" && parsedDatabaseUrl.protocol !== "postgresql:") {
     throw new Error("DATABASE_URL must be a PostgreSQL connection URL.");
+  }
+  const sslMode = parsedDatabaseUrl.searchParams.get("sslmode");
+  if (isProduction) {
+    if (!sslMode || !["require", "verify-full"].includes(sslMode.toLowerCase())) {
+      throw new Error("DATABASE_URL must use sslmode=require or sslmode=verify-full in production and staging.");
+    }
+  }
+
+  const trustedProxies = (source.TRUSTED_PROXIES ?? "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean);
+  if (trustedProxies.some((value) => isIP(value) === 0)) {
+    throw new Error("TRUSTED_PROXIES must contain only comma-separated IP addresses.");
   }
 
   const jwtSecret = required(source, "JWT_SECRET", isProduction ? undefined : developmentJwtSecret);
@@ -104,6 +119,8 @@ export function loadEnv(source: NodeJS.ProcessEnv) {
     nodeEnv,
     clientUrl,
     databaseUrl,
+    databaseSslMode: sslMode?.toLowerCase(),
+    trustedProxies,
     jwtSecret,
     jwtExpiresIn: source.JWT_EXPIRES_IN ?? "7d",
     cookieName: source.COOKIE_NAME ?? "invoiceflow_token",

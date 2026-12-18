@@ -69,11 +69,15 @@ export function verifyAuthToken(token: string): AuthTokenPayload {
   };
 }
 
+export function shouldUseSecureCookie(nodeEnv: string) {
+  return nodeEnv === "production" || nodeEnv === "staging";
+}
+
 export function setAuthCookie(res: Response, token: string) {
   res.cookie(env.cookieName, token, {
     httpOnly: true,
     sameSite: "lax",
-    secure: env.nodeEnv === "production",
+    secure: shouldUseSecureCookie(env.nodeEnv),
     maxAge: authSessionDurationMs
   });
 }
@@ -82,6 +86,6 @@ export function clearAuthCookie(res: Response) {
   res.clearCookie(env.cookieName, {
     httpOnly: true,
     sameSite: "lax",
-    secure: env.nodeEnv === "production"
+    secure: shouldUseSecureCookie(env.nodeEnv)
   });
 }

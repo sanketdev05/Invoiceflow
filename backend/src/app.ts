@@ -13,14 +13,20 @@ import invoiceRoutes from "./routes/invoiceRoutes.js";
 import analyticsRoutes from "./routes/analyticsRoutes.js";
 import workspaceRoutes from "./routes/workspaceRoutes.js";
 import dashboardRoutes from "./routes/dashboardRoutes.js";
+import { csrfProtection, csrfTokenResponse, securityHeaders } from "./middleware/security.js";
+import { logger, requestLogger } from "./utils/logger.js";
 
 export function createApp(checkDatabase: () => Promise<unknown> = () => prisma.$queryRaw`SELECT 1`) {
   const app = express();
+  app.set("trust proxy", env.trustedProxies);
 
+  app.use(requestLogger);
+  app.use(securityHeaders());
   app.use(cors({ origin: env.clientUrl, credentials: true }));
   app.use("/api/webhooks", express.raw({ type: "application/json" }), webhookRoutes);
   app.use(express.json());
   app.use(cookieParser());
+  app.use(csrfProtection());
 
   app.get("/api/health", (_req, res) => {
     res.json({ ok: true, service: "invoiceflow-backend" });
@@ -31,7 +37,7 @@ export function createApp(checkDatabase: () => Promise<unknown> = () => prisma.$
       await checkDatabase();
       return res.json({ ok: true, checks: { database: "ready" } });
     } catch (error) {
-      console.error("Readiness database check failed", error);
+      logger.error("readiness_database_check_failed", { error: error instanceof Error ? error.message : String(error) });
       return res.status(503).json({ ok: false, checks: { database: "unavailable" } });
     }
   });

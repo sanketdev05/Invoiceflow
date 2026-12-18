@@ -167,9 +167,14 @@ test("webhook retries after missing records and concurrent deliveries process on
       processNormalizedEvent(BillingProvider.STRIPE, event),
       WebhookRecordsNotReadyError
     );
+    const failedEvent = await prisma.webhookEvent.findUnique({
+      where: { provider_externalId: { provider: BillingProvider.STRIPE, externalId: event.id } }
+    });
     assert.equal(await prisma.webhookEvent.count({
       where: { provider: BillingProvider.STRIPE, externalId: event.id }
-    }), 0);
+    }), 1);
+    assert.ok(failedEvent?.processingError);
+    assert.equal(failedEvent?.processedAt, null);
 
     await prisma.billingCustomer.create({
       data: {
@@ -309,6 +314,47 @@ test("invoice creation enforces the Free plan limit under concurrent requests", 
     assert.equal(attempts.filter(({ kind }) => kind === "created").length, 1);
     assert.equal(attempts.filter(({ kind }) => kind === "limited").length, 2);
     assert.equal(await prisma.invoice.count({ where: { workspaceId: fixture.workspace.id } }), 5);
+  } finally {
+    await prisma.user.delete({ where: { id: fixture.user.id } });
+  }
+});
+
+test("invoice creation ignores previous calendar-month invoices for the Free plan", async () => {
+  const fixture = await createBillingFixture({ status: SubscriptionStatus.ACTIVE });
+  const { free } = await ensurePlans();
+  const client = await prisma.client.create({
+    data: {
+      workspaceId: fixture.workspace.id,
+      name: "Monthly invoice limit test",
+      email: `monthly-invoice-limit-${randomUUID()}@example.test`
+    }
+  });
+  const previousMonth = new Date();
+  previousMonth.setUTCMonth(previousMonth.getUTCMonth() - 1);
+  await prisma.subscription.update({
+    where: { workspaceId: fixture.workspace.id },
+    data: { planId: free.id, currentPeriodStart: previousMonth, currentPeriodEnd: new Date() }
+  });
+  await prisma.invoice.createMany({
+    data: Array.from({ length: 5 }, (_, index) => ({
+      workspaceId: fixture.workspace.id,
+      clientId: client.id,
+      number: `OLD-${index}-${randomUUID()}`,
+      amountCents: 1000,
+      issuedAt: previousMonth
+    }))
+  });
+
+  try {
+    const attempts = await Promise.all(
+      Array.from({ length: 3 }, () => createInvoiceWithinEntitlementLimit(fixture.workspace.id, {
+        clientId: client.id,
+        amountCents: 1000,
+        currency: "usd"
+      }))
+    );
+    assert.equal(attempts.filter(({ kind }) => kind === "created").length, 3);
+    assert.equal(attempts.filter(({ kind }) => kind === "limited").length, 0);
   } finally {
     await prisma.user.delete({ where: { id: fixture.user.id } });
   }

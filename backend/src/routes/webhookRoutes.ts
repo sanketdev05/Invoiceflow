@@ -1,5 +1,6 @@
 ﻿import { Router } from "express";
 import { z } from "zod";
+import { logger } from "../utils/logger.js";
 import { getBillingProvider } from "../billing/index.js";
 import { normalizedBillingEventSchema } from "../billing/types.js";
 import {
@@ -40,7 +41,7 @@ router.post("/billing", async (req, res) => {
       res.setHeader("Retry-After", "30");
       return res.status(503).json({ message: "Webhook billing records are not ready. Retry delivery." });
     }
-    console.error("Webhook processing failed", err);
+    logger.error("webhook_processing_failed", { error: err instanceof Error ? err.message : String(err) });
     return res.status(500).json({ message: "Webhook processing failed" });
   }
 });

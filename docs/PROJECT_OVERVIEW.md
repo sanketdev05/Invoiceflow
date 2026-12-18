@@ -140,6 +140,7 @@ See [backend/.env.example](../backend/.env.example). Key variables:
 | `EMAIL_PROVIDER`      | Invoice email provider (`resend`)           | `resend`                 |
 | `RESEND_API_KEY`      | Resend API key for invoice delivery         | empty; configure locally |
 | `EMAIL_FROM`          | Verified sender identity for invoice emails | `InvoiceFlow <...>`      |
+| `TRUSTED_PROXIES`     | Comma-separated reverse-proxy IP allowlist | empty (no trusted proxies) |
 
 Production and staging startup require a valid HTTPS `CLIENT_URL`, PostgreSQL `DATABASE_URL`, a non-default `JWT_SECRET` of at least 32 bytes, and all four Stripe settings. Production also requires an `sk_live_` key. Unknown providers and mock billing are rejected.
 
