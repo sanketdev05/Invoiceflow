@@ -1,4 +1,4 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import AppFooter from "./AppFooter";
@@ -13,6 +13,15 @@ export default function Layout() {
   const [workspaceError, setWorkspaceError] = useState("");
   const [logoutError, setLogoutError] = useState("");
   const [savingWorkspace, setSavingWorkspace] = useState(false);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMenuOpen(false);
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [menuOpen]);
 
   const onWorkspaceChange = async (workspaceId: string) => {
     if (!workspaceId || workspaceId === workspace?.id) return;
@@ -58,7 +67,7 @@ export default function Layout() {
       <aside className="sidebar">
         <div className="sidebar-heading">
           <h1>InvoiceFlow</h1>
-          <button className="btn secondary menu-toggle" type="button" aria-label={menuOpen ? "Close navigation" : "Open navigation"} aria-controls="primary-navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>
+          <button className="btn secondary menu-toggle" type="button" aria-label={menuOpen ? "Close navigation" : "Open navigation"} aria-controls="primary-navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)}>
             <span className={`menu-icon${menuOpen ? " is-open" : ""}`} aria-hidden="true"><span /><span /><span /></span>
           </button>
         </div>
@@ -88,6 +97,7 @@ export default function Layout() {
             <NavLink to="/clients" onClick={() => setMenuOpen(false)}>Clients</NavLink>
             <NavLink to="/invoices" onClick={() => setMenuOpen(false)}>Invoices</NavLink>
             <NavLink to="/analytics" onClick={() => setMenuOpen(false)}>Analytics</NavLink>
+            <NavLink to="/settings" onClick={() => setMenuOpen(false)}>Settings</NavLink>
           </nav>
           <div className="sidebar-profile">
             <button

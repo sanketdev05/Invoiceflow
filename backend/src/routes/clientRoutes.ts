@@ -4,6 +4,8 @@ import { prisma } from "../lib/prisma.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { requireAuth, AuthedRequest } from "../middleware/auth.js";
 import { getPaginationMetadata, paginationQuerySchema } from "../utils/pagination.js";
+import { EmailVerificationPurpose } from "@prisma/client";
+import { createEmailVerification } from "../services/emailVerificationService.js";
 
 const router = Router();
 
@@ -46,7 +48,31 @@ router.post("/", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
   const client = await prisma.client.create({
     data: { ...input, workspaceId: req.auth!.workspaceId }
   });
-  res.status(201).json({ client });
+  let verificationEmailSent = true;
+  try {
+    await createEmailVerification({
+      purpose: EmailVerificationPurpose.CLIENT,
+      email: client.email,
+      clientId: client.id
+    });
+  } catch {
+    verificationEmailSent = false;
+  }
+  res.status(201).json({ client, verificationEmailSent });
+}));
+
+router.post("/:id/email-verification/request", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
+  const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  const client = await prisma.client.findFirst({
+    where: { id, workspaceId: req.auth!.workspaceId }
+  });
+  if (!client) return res.status(404).json({ message: "Client not found" });
+  await createEmailVerification({
+    purpose: EmailVerificationPurpose.CLIENT,
+    email: client.email,
+    clientId: client.id
+  });
+  res.json({ sent: true, email: client.email });
 }));
 
 export default router;

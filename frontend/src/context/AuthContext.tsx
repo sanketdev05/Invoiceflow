@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
 import { api } from "../api/client";
 
-type User = { id: string; name: string; email: string };
+type User = { id: string; name: string; email: string; pendingEmail?: string | null; emailVerifiedAt?: string | null };
 type Workspace = { id: string; name: string };
 type LoginResult = { workspaceSelectionRequired: boolean; workspaces?: Workspace[] };
 

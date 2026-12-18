@@ -9,6 +9,8 @@ import ClientsPage from "./pages/ClientsPage";
 import InvoicesPage from "./pages/InvoicesPage";
 import AnalyticsPage from "./pages/AnalyticsPage";
 import LandingPage from "./pages/LandingPage";
+import SettingsPage from "./pages/SettingsPage";
+import VerifyEmailPage from "./pages/VerifyEmailPage";
 
 function Protected({ children }: { children: ReactElement }) {
   const { user, loading } = useAuth();
@@ -22,12 +24,14 @@ export default function App() {
     <Routes>
       <Route path="/auth" element={<AuthPage />} />
       <Route path="/landing" element={<LandingPage />} />
+      <Route path="/verify-email" element={<VerifyEmailPage />} />
       <Route path="/" element={<Protected><Layout /></Protected>}>
         <Route index element={<DashboardPage />} />
         <Route path="billing" element={<BillingPage />} />
         <Route path="clients" element={<ClientsPage />} />
         <Route path="invoices" element={<InvoicesPage />} />
         <Route path="analytics" element={<AnalyticsPage />} />
+        <Route path="settings" element={<SettingsPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

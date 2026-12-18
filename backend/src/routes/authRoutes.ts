@@ -18,6 +18,8 @@ import { requireAuth, AuthedRequest } from "../middleware/auth.js";
 import { createRateLimit } from "../middleware/rateLimit.js";
 import { ensureWorkspaceSubscription } from "../services/subscriptionService.js";
 import { env } from "../config/env.js";
+import { EmailVerificationPurpose } from "@prisma/client";
+import { createEmailVerification, verifyEmailToken } from "../services/emailVerificationService.js";
 
 const router = Router();
 const loginRateLimit = createRateLimit({ scope: "auth:login", limit: 10, windowMs: 15 * 60 * 1000 });
@@ -64,6 +66,16 @@ router.post("/register", registrationRateLimit, asyncHandler(async (req, res) =>
   });
 
   const { user, workspace } = provisioned;
+  let verificationEmailSent = true;
+  try {
+    await createEmailVerification({
+      purpose: EmailVerificationPurpose.ACCOUNT,
+      email: user.email,
+      userId: user.id
+    });
+  } catch {
+    verificationEmailSent = false;
+  }
   const token = signAuthToken({
     userId: user.id,
     workspaceId: workspace.id,
@@ -71,7 +83,12 @@ router.post("/register", registrationRateLimit, asyncHandler(async (req, res) =>
     sessionId: provisioned.sessionId
   });
   setAuthCookie(res, token);
-  return res.status(201).json({ user: { id: user.id, name: user.name, email: user.email }, workspace, workspaces: user.workspaces });
+  return res.status(201).json({
+    user: { id: user.id, name: user.name, email: user.email, pendingEmail: null, emailVerifiedAt: null },
+    workspace,
+    workspaces: user.workspaces,
+    verificationEmailSent
+  });
 }));
 
 const loginSchema = z.object({
@@ -112,10 +129,25 @@ router.post("/login", loginRateLimit, asyncHandler(async (req, res) => {
   });
   setAuthCookie(res, token);
   return res.json({
-    user: { id: user.id, name: user.name, email: user.email },
+    user: { id: user.id, name: user.name, email: user.email, pendingEmail: user.pendingEmail, emailVerifiedAt: user.emailVerifiedAt },
     workspace,
     workspaces: user.workspaces
   });
+}));
+
+router.post("/email-verification/request", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
+  const user = await prisma.user.findUnique({ where: { id: req.auth!.userId } });
+  if (!user) return res.status(404).json({ message: "User not found" });
+  const email = user.pendingEmail || user.email;
+  const purpose = user.pendingEmail ? EmailVerificationPurpose.EMAIL_CHANGE : EmailVerificationPurpose.ACCOUNT;
+  await createEmailVerification({ purpose, email, userId: user.id });
+  res.json({ sent: true, email });
+}));
+
+router.get("/email-verification/verify/:token", asyncHandler(async (req, res) => {
+  const token = Array.isArray(req.params.token) ? req.params.token[0] : req.params.token;
+  const result = await verifyEmailToken(token);
+  res.json({ verified: true, alreadyVerified: result.alreadyVerified, purpose: result.purpose });
 }));
 
 router.post("/logout", asyncHandler(async (req, res) => {
@@ -142,7 +174,7 @@ router.get("/me", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
   const workspace = user.workspaces.find((candidate) => candidate.id === req.auth!.workspaceId);
   if (!workspace) return res.status(403).json({ message: "Active workspace is not available to this account" });
   return res.json({
-    user: { id: user.id, name: user.name, email: user.email },
+    user: { id: user.id, name: user.name, email: user.email, pendingEmail: user.pendingEmail, emailVerifiedAt: user.emailVerifiedAt },
     workspace,
     workspaces: user.workspaces.map(({ id, name }) => ({ id, name }))
   });

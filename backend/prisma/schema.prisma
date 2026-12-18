@@ -44,25 +44,34 @@ enum InvoiceEmailDeliveryStatus {
   UNCERTAIN
 }
 
+enum EmailVerificationPurpose {
+  ACCOUNT
+  EMAIL_CHANGE
+  CLIENT
+}
+
 model User {
-  id            String         @id @default(cuid())
-  email         String         @unique
-  name          String
-  passwordHash  String
-  createdAt     DateTime       @default(now())
-  updatedAt     DateTime       @updatedAt
-  workspaces    Workspace[]
-  notifications Notification[]
-  authSessions  AuthSession[]
+  id                 String              @id @default(cuid())
+  email              String              @unique
+  pendingEmail       String?
+  emailVerifiedAt    DateTime?
+  name               String
+  passwordHash       String
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+  workspaces         Workspace[]
+  notifications      Notification[]
+  authSessions       AuthSession[]
+  emailVerifications EmailVerification[]
 }
 
 model AuthSession {
-  id        String   @id
+  id        String    @id
   userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   expiresAt DateTime
   revokedAt DateTime?
-  createdAt DateTime @default(now())
+  createdAt DateTime  @default(now())
 
   @@index([userId, expiresAt])
 }
@@ -158,60 +167,62 @@ model Notification {
 }
 
 model Client {
-  id          String    @id @default(cuid())
-  workspaceId String
-  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  name        String
-  email       String
-  company     String?
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
-  invoices    Invoice[]
+  id                 String              @id @default(cuid())
+  workspaceId        String
+  workspace          Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  name               String
+  email              String
+  company            String?
+  emailVerifiedAt    DateTime?
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+  invoices           Invoice[]
+  emailVerifications EmailVerification[]
 
   @@unique([workspaceId, id])
 }
 
 model Invoice {
-  id             String        @id @default(cuid())
-  workspaceId    String
-  workspace      Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  clientId       String
-  client         Client        @relation(fields: [workspaceId, clientId], references: [workspaceId, id], onDelete: Cascade)
-  number         String
-  amountCents    Int
-  currency       String        @default("usd")
-  status         InvoiceStatus @default(DRAFT)
-  dueDate        DateTime?
-  issuedAt       DateTime      @default(now())
-  paidAt         DateTime?
-  notes          String?
-  sentAt         DateTime?
-  pdfGeneratedAt DateTime?
+  id              String                        @id @default(cuid())
+  workspaceId     String
+  workspace       Workspace                     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  clientId        String
+  client          Client                        @relation(fields: [workspaceId, clientId], references: [workspaceId, id], onDelete: Cascade)
+  number          String
+  amountCents     Int
+  currency        String                        @default("usd")
+  status          InvoiceStatus                 @default(DRAFT)
+  dueDate         DateTime?
+  issuedAt        DateTime                      @default(now())
+  paidAt          DateTime?
+  notes           String?
+  sentAt          DateTime?
+  pdfGeneratedAt  DateTime?
   emailDeliveries InvoiceEmailDeliveryAttempt[]
-  createdAt      DateTime      @default(now())
-  updatedAt      DateTime      @updatedAt
+  createdAt       DateTime                      @default(now())
+  updatedAt       DateTime                      @updatedAt
 
   @@unique([workspaceId, number])
   @@unique([workspaceId, id])
 }
 
 model InvoiceEmailDeliveryAttempt {
-  id                  String                      @id @default(cuid())
+  id                  String                     @id @default(cuid())
   workspaceId         String
   invoiceId           String
-  activeInvoiceId     String?                     @unique
+  activeInvoiceId     String?                    @unique
   idempotencyKey      String
-  status              InvoiceEmailDeliveryStatus  @default(PENDING)
+  status              InvoiceEmailDeliveryStatus @default(PENDING)
   requestHash         String?
-  providerMessageId   String?                     @unique
+  providerMessageId   String?                    @unique
   providerAttemptedAt DateTime?
   acceptedAt          DateTime?
   reconciledAt        DateTime?
   leaseExpiresAt      DateTime?
   errorMessage        String?
-  invoice             Invoice                     @relation(fields: [workspaceId, invoiceId], references: [workspaceId, id], onDelete: Cascade)
-  createdAt           DateTime                    @default(now())
-  updatedAt           DateTime                    @updatedAt
+  invoice             Invoice                    @relation(fields: [workspaceId, invoiceId], references: [workspaceId, id], onDelete: Cascade)
+  createdAt           DateTime                   @default(now())
+  updatedAt           DateTime                   @updatedAt
 
   @@unique([workspaceId, idempotencyKey])
   @@index([workspaceId, invoiceId, status])
@@ -219,13 +230,30 @@ model InvoiceEmailDeliveryAttempt {
 }
 
 model RateLimitBucket {
-  id         String   @id @default(cuid())
-  scope      String
-  clientKey  String
+  id          String   @id @default(cuid())
+  scope       String
+  clientKey   String
   windowStart DateTime
-  count      Int      @default(0)
-  createdAt  DateTime @default(now())
+  count       Int      @default(0)
+  createdAt   DateTime @default(now())
 
   @@unique([scope, clientKey, windowStart])
   @@index([windowStart])
+}
+
+model EmailVerification {
+  id         String                   @id @default(cuid())
+  purpose    EmailVerificationPurpose
+  email      String
+  tokenHash  String                   @unique
+  expiresAt  DateTime
+  verifiedAt DateTime?
+  userId     String?
+  user       User?                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  clientId   String?
+  client     Client?                  @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  createdAt  DateTime                 @default(now())
+
+  @@index([userId, expiresAt])
+  @@index([clientId, expiresAt])
 }

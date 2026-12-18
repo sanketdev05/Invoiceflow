@@ -15,6 +15,7 @@ import workspaceRoutes from "./routes/workspaceRoutes.js";
 import dashboardRoutes from "./routes/dashboardRoutes.js";
 import { csrfProtection, csrfTokenResponse, securityHeaders } from "./middleware/security.js";
 import { logger, requestLogger } from "./utils/logger.js";
+import settingsRoutes from "./routes/settingsRoutes.js";
 
 export function createApp(checkDatabase: () => Promise<unknown> = () => prisma.$queryRaw`SELECT 1`) {
   const app = express();
@@ -43,6 +44,7 @@ export function createApp(checkDatabase: () => Promise<unknown> = () => prisma.$
   });
 
   app.use("/api/auth", authRoutes);
+  app.use("/api/settings", settingsRoutes);
   app.use("/api/workspaces", workspaceRoutes);
   app.use("/api/dashboard", dashboardRoutes);
   app.use("/api/billing", billingRoutes);
