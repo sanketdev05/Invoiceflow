@@ -16,4 +16,4 @@ Use for accepted, ambiguous, failed, or delayed Gmail invoice email attempts. Th
 - Do not clear a failed key until the provider state supports a fresh send.
 - Do not update invoice state to sent based only on operator assumptions; use confirmed provider/local records.
 - Accepted or definitive-failure events should reconcile only the corresponding attempt and invoice state.
-- Repeated ambiguity beyond the documented retry window requires manual review and a recorded decision.
+- Repeated ambiguity requires manual review and a recorded decision; never automatically resend an uncertain attempt.

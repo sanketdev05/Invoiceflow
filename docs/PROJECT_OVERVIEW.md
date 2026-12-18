@@ -51,7 +51,7 @@ Some capabilities remain intentionally simplified while the core billing and inv
 ### Stubbed / simplified
 
 - **Subscription email notifications**: remain stubbed; invoice delivery uses Gmail OAuth.
-- **Invoice delivery tracking**: attempts and Gmail message IDs are persisted with idempotent retries; ambiguous attempts beyond the provider retry window need manual reconciliation. Bounce handling and delivery webhooks are not implemented.
+- **Invoice delivery tracking**: attempts and Gmail message IDs are persisted with idempotent retries; uncertain attempts require manual reconciliation. Bounce handling and delivery webhooks are not implemented.
 - **Stripe integration**: hosted subscription checkout, webhook verification/event reconciliation, customer cancellation, and optional payment-method portal; test/live Stripe account configuration is external.
 - **Invoice limit enforcement**: Free plans use calendar-month counting; paid plans use synchronized Stripe billing periods.
 - **Stripe test/live account setup and webhook delivery** must be configured outside the application.

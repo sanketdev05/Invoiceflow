@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext";
@@ -55,9 +55,14 @@ export default function DashboardPage() {
   const [currency, setCurrency] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const skipCurrencyFetchRef = useRef(false);
 
   useEffect(() => {
     let active = true;
+    if (skipCurrencyFetchRef.current) {
+      skipCurrencyFetchRef.current = false;
+      return () => { active = false; };
+    }
     const query = currency ? `?currency=${encodeURIComponent(currency)}` : "";
     setLoading(true);
     setError("");
@@ -66,7 +71,10 @@ export default function DashboardPage() {
       .then((result) => {
         if (!active) return;
         setData(result);
-        if (!currency && result.currencies.length) setCurrency(result.summary.currency);
+        if (!currency && result.currencies.length) {
+          skipCurrencyFetchRef.current = true;
+          setCurrency(result.summary.currency);
+        }
       })
       .catch((err) => {
         if (active) setError(err instanceof Error ? err.message : "Failed to load dashboard");

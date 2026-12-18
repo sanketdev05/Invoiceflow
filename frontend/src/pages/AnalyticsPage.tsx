@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import { formatMoney } from "../utils/format";
 
@@ -25,16 +25,24 @@ export default function AnalyticsPage() {
   const [data, setData] = useState<AnalyticsData | null>(null);
   const [error, setError] = useState("");
   const [currency, setCurrency] = useState("");
+  const skipCurrencyFetchRef = useRef(false);
 
   useEffect(() => {
     let active = true;
+    if (skipCurrencyFetchRef.current) {
+      skipCurrencyFetchRef.current = false;
+      return () => { active = false; };
+    }
     const query = currency ? `?currency=${encodeURIComponent(currency)}` : "";
     setError("");
     void api<AnalyticsData>(`/api/analytics/summary${query}`)
       .then((result) => {
         if (!active) return;
         setData(result);
-        if (!currency && result.currencies?.length) setCurrency(result.summary.currency);
+        if (!currency && result.currencies?.length) {
+          skipCurrencyFetchRef.current = true;
+          setCurrency(result.summary.currency);
+        }
       })
       .catch((err) => {
         if (active) setError(err instanceof Error ? err.message : "Failed to load analytics");

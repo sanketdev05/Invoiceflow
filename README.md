@@ -34,7 +34,7 @@ InvoiceFlow/
 
 ## Prerequisites
 
-- Node.js 18+ (Node 20+ recommended)
+- Node.js 20.19+/22.12+/24+ (as required by Prisma 7)
 - npm
 - Local PostgreSQL installed and running
 
@@ -118,7 +118,7 @@ Production startup requires all four Stripe settings and a live `sk_live_` key. 
 
 ## Email provider notes
 
-Invoice email delivery uses each workspace owner's connected Gmail account. Configure Google OAuth credentials and `GMAIL_TOKEN_ENCRYPTION_KEY` in `backend/.env`; see [backend/.env.example](backend/.env.example). Open **Settings** and choose **Connect Gmail** to request the `gmail.send` scope. Sending requires explicit confirmation and attaches the generated invoice PDF. Each send requires a UUID `Idempotency-Key`; attempts and Gmail message IDs are persisted. Uncertain attempts reuse the same key and are not automatically retried. Subscription payment-failure emails remain stubbed.
+Invoice email delivery uses each workspace owner's connected Gmail account. Configure Google OAuth credentials and `GMAIL_TOKEN_ENCRYPTION_KEY` in `backend/.env`; see [backend/.env.example](backend/.env.example). Open **Settings** and choose **Connect Gmail** to request Gmail send plus Google identity scopes. Sending requires explicit confirmation and attaches the generated invoice PDF. Each send requires a UUID `Idempotency-Key`; attempts and Gmail message IDs are persisted. Uncertain attempts require reconciliation and are never retried automatically. Subscription payment-failure emails remain stubbed unless a transactional email provider is configured.
 
 ## Current product limitations
 

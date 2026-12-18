@@ -41,6 +41,7 @@ export async function enforceGracePeriods() {
 export function startGracePeriodJob(intervalMs = 60_000) {
   const activeRuns = new Set<Promise<void>>();
   const timer = setInterval(() => {
+    if (activeRuns.size > 0) return;
     let run: Promise<void>;
     run = enforceGracePeriods()
       .then(() => undefined)

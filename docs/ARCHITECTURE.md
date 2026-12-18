@@ -71,7 +71,7 @@ PostgreSQL
 - **Invoice**: workspace/client invoice records; a composite foreign key ensures the client and invoice share a workspace, and invoice numbers are unique per workspace.
 - **GmailConnection**: workspace-owned Google Gmail sender credentials, with encrypted access/refresh tokens, connected email, scopes, and status.
 - **GmailOAuthState**: short-lived signed OAuth state binding a Gmail authorization to an authenticated user and workspace.
-- **InvoiceEmailDeliveryAttempt**: durable send attempts with a workspace-scoped request key, a unique active-attempt lock per invoice, request hash, status, and Gmail message ID. Accepted IDs are persisted before invoice status reconciliation; ambiguous requests reuse the provider key and are blocked after its safe retry window.
+- **InvoiceEmailDeliveryAttempt**: durable send attempts with a workspace-scoped request key, a unique active-attempt lock per invoice, request hash, status, and Gmail message ID. Accepted IDs are persisted before invoice status reconciliation; uncertain requests require reconciliation and are never retried automatically.
 
 ### Important enums
 

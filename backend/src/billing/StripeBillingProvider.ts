@@ -41,7 +41,12 @@ export class StripeBillingProvider implements BillingProvider {
     if (!this.configuration.stripeSecretKey) {
       throw new Error("STRIPE_SECRET_KEY is required to use Stripe billing.");
     }
-    if (!this.stripeClient) this.stripeClient = new Stripe(this.configuration.stripeSecretKey);
+    if (!this.stripeClient) {
+      this.stripeClient = new Stripe(this.configuration.stripeSecretKey, {
+        timeout: 20_000,
+        maxNetworkRetries: 1
+      });
+    }
     return this.stripeClient;
   }
 

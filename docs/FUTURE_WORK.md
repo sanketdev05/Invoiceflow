@@ -46,6 +46,7 @@ This document captures known gaps, constraints, and recommended next steps for I
 - **TypeScript 7 backend**: `NodeNext` requires `.js` extensions in relative imports from `.ts` source.
 - **Vite 8/React 19**: verify plugin compatibility when upgrading; keep `frontend/src/vite-env.d.ts`.
 - **Express 5**: `req.params` values may be typed as `string | string[]`; normalize where needed.
+- **Dependency advisories**: the Prisma CLI/effect advisory is development-tooling reachability; keep it separate from runtime `@prisma/client`/PG/Stripe production dependencies. Do not downgrade Prisma solely to silence the advisory; reassess after an updated secure Prisma release is compatible.
 
 ## Historical billing status
 
@@ -64,7 +65,7 @@ The Prisma `BillingProvider` enum retains `MOCK` so existing historical billing 
 | Area | Issue | Risk | Suggested direction |
 |---|---|---|---|
 | Invoice limit | Free plans use calendar-month counting; paid plans use the stored Stripe period when available | Billing-period accuracy depends on Stripe period fields staying synchronized | Add a dedicated usage ledger if usage must be retained independently of subscription period changes |
-| Invoice delivery | Attempts and Gmail message IDs are persisted; ambiguous outcomes past Gmail's retry window need manual reconciliation, and delivery/bounce events are not tracked | Uncertain sends require operator follow-up; bounces may go unnoticed | Add Gmail/delivery webhooks and a supported reconciliation workflow |
+| Invoice delivery | Attempts and Gmail message IDs are persisted; uncertain outcomes require manual reconciliation, and delivery/bounce events are not tracked | Uncertain sends require operator follow-up; bounces may go unnoticed | Add Gmail/delivery webhooks and a supported reconciliation workflow |
 | Invoice template | Uses current workspace/client/invoice fields only | Cannot show issuer address, logo, tax, or payment instructions | Add invoice/business profile fields before expanding the PDF template |
 | Auth/security | No account lockout, MFA, password reset, or session-management UI; auth rate limits remain IP-based and fixed-window | Abuse/security gaps, including distributed attacks and shared-NAT effects | Add account recovery, MFA/session controls, and deployment-specific trusted-proxy monitoring |
 | Observability | Structured request logs and request IDs exist; external dashboards, alerting, and tracing are not configured | Harder to detect incidents and investigate trends in production | Add centralized log ingestion, metrics, alerting, and error tracking |

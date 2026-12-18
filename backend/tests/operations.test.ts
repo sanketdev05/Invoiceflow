@@ -171,6 +171,25 @@ test("Gmail OAuth callback requires an authenticated browser session", async () 
   }
 });
 
+test("graceful shutdown has a bounded timeout for hung work", async () => {
+  const server = createServer((_req, res) => res.end("ok")).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const calls: string[] = [];
+
+  await assert.rejects(
+    gracefulShutdown(
+      server,
+      async () => { calls.push("stop-jobs"); await new Promise(() => undefined); },
+      async () => { calls.push("disconnect-database"); },
+      10
+    ),
+    /Graceful shutdown timed out/
+  );
+
+  assert.deepEqual(calls, ["stop-jobs", "disconnect-database"]);
+  assert.equal(server.listening, false);
+});
+
 test("graceful shutdown closes HTTP intake and disconnects after stopping background work", async () => {
   const server = createServer((_req, res) => res.end("ok")).listen(0, "127.0.0.1");
   await once(server, "listening");
