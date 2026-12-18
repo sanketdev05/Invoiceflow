@@ -10,6 +10,7 @@ import {
   encryptToken,
   exchangeGoogleAuthorizationCode,
   fetchGoogleAccount,
+  gmailOAuthStateMatchesSession,
   gmailSendScope,
   GmailConnectionError,
   oauthStateHash
@@ -52,13 +53,14 @@ router.post("/connect", requireAuth, asyncHandler(async (req: AuthedRequest, res
       stateHash: oauthStateHash(state),
       userId: req.auth!.userId,
       workspaceId: workspace.id,
+      sessionId: req.auth!.sessionId,
       expiresAt: new Date(Date.now() + 10 * 60 * 1000)
     }
   });
   res.json({ authorizationUrl: buildGmailAuthorizationUrl(state) });
 }));
 
-router.get("/oauth/callback", asyncHandler(async (req, res) => {
+router.get("/oauth/callback", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
   const state = typeof req.query.state === "string" ? req.query.state : "";
   const code = typeof req.query.code === "string" ? req.query.code : "";
   const oauthError = typeof req.query.error === "string" ? req.query.error : "";
@@ -79,16 +81,26 @@ router.get("/oauth/callback", asyncHandler(async (req, res) => {
   const stateRecord = await prisma.gmailOAuthState.findUnique({
     where: { stateHash: oauthStateHash(state) }
   });
-  if (
-    !stateRecord
-    || stateRecord.consumedAt
-    || stateRecord.expiresAt <= now
-  ) {
+  if (!stateRecord || !gmailOAuthStateMatchesSession(stateRecord, req.auth!, now)) {
+    res.redirect(`${env.clientUrl}/settings?gmail=invalid`);
+    return;
+  }
+  const workspace = await prisma.workspace.findFirst({
+    where: { id: stateRecord.workspaceId, ownerId: stateRecord.userId }
+  });
+  if (!workspace) {
     res.redirect(`${env.clientUrl}/settings?gmail=invalid`);
     return;
   }
   const consumed = await prisma.gmailOAuthState.updateMany({
-    where: { id: stateRecord.id, consumedAt: null, expiresAt: { gt: now } },
+    where: {
+      id: stateRecord.id,
+      userId: req.auth!.userId,
+      workspaceId: req.auth!.workspaceId,
+      sessionId: req.auth!.sessionId,
+      consumedAt: null,
+      expiresAt: { gt: now }
+    },
     data: { consumedAt: now }
   });
   if (consumed.count !== 1) {

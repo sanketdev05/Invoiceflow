@@ -96,6 +96,16 @@ test("readiness reports database connectivity separately from liveness", async (
   }
 });
 
+test("Gmail OAuth callback requires an authenticated browser session", async () => {
+  const server = await listen(createApp(async () => undefined));
+  try {
+    const response = await fetch(`${server.baseUrl}/api/gmail/oauth/callback?state=test&code=test`);
+    assert.equal(response.status, 401);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
 test("graceful shutdown closes HTTP intake and disconnects after stopping background work", async () => {
   const server = createServer((_req, res) => res.end("ok")).listen(0, "127.0.0.1");
   await once(server, "listening");

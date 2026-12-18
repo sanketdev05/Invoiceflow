@@ -46,6 +46,24 @@ export function oauthStateHash(state: string) {
   return createHash("sha256").update(state).digest("hex");
 }
 
+export function gmailOAuthStateMatchesSession(
+  stateRecord: {
+    userId: string;
+    workspaceId: string;
+    sessionId: string;
+    expiresAt: Date;
+    consumedAt: Date | null;
+  },
+  session: { userId: string; workspaceId: string; sessionId: string },
+  now = new Date()
+) {
+  return !stateRecord.consumedAt
+    && stateRecord.expiresAt > now
+    && stateRecord.userId === session.userId
+    && stateRecord.workspaceId === session.workspaceId
+    && stateRecord.sessionId === session.sessionId;
+}
+
 export function buildGmailAuthorizationUrl(state: string) {
   if (!env.googleClientId) throw new GmailConnectionError("Google OAuth is not configured.");
   const params = new URLSearchParams({

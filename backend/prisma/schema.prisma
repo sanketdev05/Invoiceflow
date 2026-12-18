@@ -298,6 +298,7 @@ model GmailOAuthState {
   user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   workspaceId String
   workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  sessionId   String
   expiresAt   DateTime
   consumedAt  DateTime?
   createdAt   DateTime  @default(now())

@@ -6,6 +6,7 @@ import {
   decryptToken,
   deliverGmailMessage,
   encryptToken,
+  gmailOAuthStateMatchesSession,
   GmailConnectionError,
   gmailSendScope,
   oauthStateHash
@@ -30,6 +31,29 @@ test("Gmail OAuth state and tokens use one-way or encrypted storage", () => {
   assert.equal(oauthStateHash("state-a").length, 64);
   assert.notEqual(oauthStateHash("state-a"), "state-a");
   env.gmailTokenEncryptionKey = originalKey;
+});
+
+test("Gmail OAuth state is bound to the initiating session and workspace", () => {
+  const now = new Date("2026-12-18T22:00:00.000Z");
+  const state = {
+    userId: "user-1",
+    workspaceId: "workspace-1",
+    sessionId: "session-1",
+    expiresAt: new Date("2026-12-18T22:10:00.000Z"),
+    consumedAt: null
+  };
+  const matchingSession = {
+    userId: "user-1",
+    workspaceId: "workspace-1",
+    sessionId: "session-1"
+  };
+
+  assert.equal(gmailOAuthStateMatchesSession(state, matchingSession, now), true);
+  assert.equal(gmailOAuthStateMatchesSession(state, { ...matchingSession, userId: "user-2" }, now), false);
+  assert.equal(gmailOAuthStateMatchesSession(state, { ...matchingSession, workspaceId: "workspace-2" }, now), false);
+  assert.equal(gmailOAuthStateMatchesSession(state, { ...matchingSession, sessionId: "session-2" }, now), false);
+  assert.equal(gmailOAuthStateMatchesSession({ ...state, consumedAt: now }, matchingSession, now), false);
+  assert.equal(gmailOAuthStateMatchesSession({ ...state, expiresAt: now }, matchingSession, now), false);
 });
 
 test("Gmail send distinguishes revoked, rejected, and uncertain responses", async () => {
