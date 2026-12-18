@@ -141,4 +141,9 @@ test("Stripe checkout events allow a session-linked subscription before its ID i
     }),
     InvalidWebhookEventError
   );
+  assert.doesNotThrow(() => assertWebhookIdentity(BillingProvider.STRIPE, checkoutEvent, customer, {
+    ...subscription,
+    status: "CANCELED",
+    providerSubscriptionId: "sub_previous"
+  }));
 });

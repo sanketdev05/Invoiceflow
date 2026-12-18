@@ -130,18 +130,18 @@ export class StripeBillingProvider implements BillingProvider {
   async retrieveCheckoutSession(checkoutId: string): Promise<CheckoutSessionLookup> {
     const session = await this.getClient().checkout.sessions.retrieve(checkoutId);
     const status = this.checkoutSessionStatus(session.status);
-    if (status !== "open") {
-      return { status, checkout: null };
-    }
-    if (!session.url) throw new Error("Open Stripe Checkout Session has no URL.");
     const customerId = referenceId(session.customer);
     if (!customerId) throw new Error("Stripe Checkout Session has no customer.");
+    if (status === "expired") {
+      return { status, checkout: null };
+    }
+    if (status === "open" && !session.url) throw new Error("Open Stripe Checkout Session has no URL.");
     return {
       status,
       checkout: {
         provider: this.name,
         checkoutId: session.id,
-        url: session.url,
+        url: session.url ?? "",
         customerId,
         subscriptionId: referenceId(session.subscription) ?? null
       }

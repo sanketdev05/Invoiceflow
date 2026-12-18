@@ -110,7 +110,8 @@ async function reserveCheckoutAttempt(workspaceId: string, planId: string) {
     if (existing.status === "open" && existing.checkout) {
       return { attemptId: reservation.attemptId, checkout: existing.checkout };
     }
-    if (existing.status === "complete") {
+    if (existing.status === "complete" && existing.checkout) {
+      await persistCheckoutResult(workspaceId, planId, reservation.attemptId, existing.checkout);
       throw new BillingActionConflictError("Checkout has completed; wait for Stripe to confirm the subscription.");
     }
 
@@ -237,6 +238,13 @@ export async function recordWebhookEvent(
 export class InvalidWebhookEventError extends Error {}
 export class WebhookRecordsNotReadyError extends Error {}
 
+export function isBillingEventStaleOrEqual(
+  eventAt: Date,
+  lastProviderEventAt: Date | null | undefined
+) {
+  return !!lastProviderEventAt && eventAt <= lastProviderEventAt;
+}
+
 interface StoredBillingCustomer {
   provider: BillingProvider;
   providerCustomerId: string;
@@ -284,7 +292,9 @@ export function assertWebhookIdentity(
     || customer.providerCustomerId !== customerId
     || subscription.provider !== provider
     || (event.type === "checkout.session.completed"
-      ? subscription.providerSubscriptionId !== null && subscription.providerSubscriptionId !== subscriptionId
+      ? subscription.status !== SubscriptionStatus.CANCELED
+        && subscription.providerSubscriptionId !== null
+        && subscription.providerSubscriptionId !== subscriptionId
       : subscription.providerSubscriptionId !== subscriptionId)
     || customer.workspaceId !== workspaceId
     || subscription.workspaceId !== workspaceId
@@ -320,6 +330,9 @@ async function validateStoredWebhookIdentity(
         include: { plan: true }
       })
   ]);
+  if (event.type !== "checkout.session.completed" && !subscription) {
+    throw new InvalidWebhookEventError("Webhook subscription identity does not match stored records.");
+  }
   assertWebhookIdentity(provider, event, customer, subscription);
 }
 
@@ -450,10 +463,6 @@ export async function processNormalizedEvent(provider: BillingProvider, event: N
     });
     if (existing?.processedAt) return { status: "duplicate" as const };
 
-    await validateStoredWebhookIdentity(provider, event, transaction);
-    const { duplicate } = await recordWebhookEvent(provider, event, transaction);
-    if (duplicate) return { status: "duplicate" as const };
-
     const workspaceId = event.data.workspaceId;
     const subscriptionId = event.data.subscriptionId;
     if (!workspaceId || !subscriptionId) throw new Error("Webhook event missing billing identity");
@@ -462,13 +471,18 @@ export async function processNormalizedEvent(provider: BillingProvider, event: N
     const eventAt = new Date(event.createdAt);
     const current = await transaction.subscription.findUnique({ where: { workspaceId }, include: { plan: true } });
     if (!current) throw new WebhookRecordsNotReadyError("Workspace subscription is not available yet.");
-    if (current.lastProviderEventAt && eventAt < current.lastProviderEventAt) {
+    await validateStoredWebhookIdentity(provider, event, transaction);
+    if (isBillingEventStaleOrEqual(eventAt, current.lastProviderEventAt)) {
+      await recordWebhookEvent(provider, event, transaction);
       await transaction.webhookEvent.update({
         where: { provider_externalId: { provider, externalId: event.id } },
         data: { processedAt: new Date(), processingError: null }
       });
       return { status: "processed" as const };
     }
+
+    const { duplicate } = await recordWebhookEvent(provider, event, transaction);
+    if (duplicate) return { status: "duplicate" as const };
 
     const owner = await getWorkspaceOwner(workspaceId, transaction);
     const planKey = event.data.planKey;
@@ -522,7 +536,10 @@ export async function processNormalizedEvent(provider: BillingProvider, event: N
         await transaction.subscription.update({
           where: { workspaceId },
           data: {
+            planId: plan.id,
             status: SubscriptionStatus.PAST_DUE,
+            provider,
+            providerSubscriptionId: subscriptionId,
             gracePeriodEndsAt,
             lastPaymentError: event.data.paymentError ?? current.lastPaymentError,
             lastProviderEventAt: eventAt
@@ -547,7 +564,10 @@ export async function processNormalizedEvent(provider: BillingProvider, event: N
       await transaction.subscription.update({
         where: { workspaceId },
         data: {
+          planId: plan.id,
           status: SubscriptionStatus.PAST_DUE,
+          provider,
+          providerSubscriptionId: subscriptionId,
           gracePeriodEndsAt,
           lastPaymentError: event.data.paymentError ?? "Payment failed",
           lastProviderEventAt: eventAt

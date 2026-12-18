@@ -7,6 +7,7 @@ import { prisma } from "../src/lib/prisma.js";
 import { createInvoiceWithinEntitlementLimit } from "../src/routes/invoiceRoutes.js";
 import {
   cancelPastDueSubscription,
+  InvalidWebhookEventError,
   processNormalizedEvent,
   WebhookRecordsNotReadyError
 } from "../src/services/subscriptionService.js";
@@ -275,6 +276,49 @@ test("a recovered subscription is not canceled when the grace-period job runs af
     });
     assert.equal(saved?.status, SubscriptionStatus.ACTIVE);
     assert.equal(saved?.plan.key, "PRO");
+  } finally {
+    await prisma.user.delete({ where: { id: fixture.user.id } });
+  }
+});
+
+test("equal-timestamp events cannot restore a canceled subscription", async () => {
+  const canceledAt = new Date();
+  const fixture = await createBillingFixture({
+    status: SubscriptionStatus.CANCELED,
+    lastProviderEventAt: canceledAt
+  });
+  await prisma.subscription.update({
+    where: { workspaceId: fixture.workspace.id },
+    data: {
+      status: SubscriptionStatus.CANCELED,
+      canceledAt,
+      lastProviderEventAt: canceledAt
+    }
+  });
+  const event = activeSubscriptionEvent(fixture, canceledAt);
+
+  try {
+    assert.deepEqual(await processNormalizedEvent(BillingProvider.STRIPE, event), { status: "processed" });
+    const saved = await prisma.subscription.findUnique({
+      where: { workspaceId: fixture.workspace.id },
+      include: { plan: true }
+    });
+    assert.equal(saved?.status, SubscriptionStatus.CANCELED);
+  } finally {
+    await prisma.user.delete({ where: { id: fixture.user.id } });
+  }
+});
+
+test("replacement subscription events must not use an old subscription identity", async () => {
+  const fixture = await createBillingFixture({ status: SubscriptionStatus.ACTIVE });
+  const event = activeSubscriptionEvent(fixture);
+  event.data.subscriptionId = `sub_replacement_${randomUUID()}`;
+
+  try {
+    await assert.rejects(
+      processNormalizedEvent(BillingProvider.STRIPE, event),
+      InvalidWebhookEventError
+    );
   } finally {
     await prisma.user.delete({ where: { id: fixture.user.id } });
   }

@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { createApp } from "../src/app.js";
 import { gracefulShutdown } from "../src/utils/gracefulShutdown.js";
 import { setDownloadCacheHeaders } from "../src/middleware/security.js";
+import { isBillingEventStaleOrEqual } from "../src/services/subscriptionService.js";
 
 async function listen(app: ReturnType<typeof createApp>) {
   const server = app.listen(0, "127.0.0.1");
@@ -94,6 +95,13 @@ test("readiness reports database connectivity separately from liveness", async (
       new Promise<void>((resolve, reject) => unavailable.server.close((error) => error ? reject(error) : resolve()))
     ]);
   }
+});
+
+test("billing event ordering rejects stale and equal timestamps", () => {
+  const last = new Date("2026-12-18T22:00:00.000Z");
+  assert.equal(isBillingEventStaleOrEqual(new Date("2026-12-18T21:59:59.000Z"), last), true);
+  assert.equal(isBillingEventStaleOrEqual(last, last), true);
+  assert.equal(isBillingEventStaleOrEqual(new Date("2026-12-18T22:00:01.000Z"), last), false);
 });
 
 test("Gmail OAuth callback requires an authenticated browser session", async () => {
