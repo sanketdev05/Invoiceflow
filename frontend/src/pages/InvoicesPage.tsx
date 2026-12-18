@@ -323,7 +323,7 @@ export default function InvoicesPage() {
             </form>
           )}
           <details className="demo-details">
-            <summary>About demo actions</summary>
+            <summary>About payment actions</summary>
             <p className="muted">Mark paid records that you received payment; it does not collect money. Email delivery requires a configured Resend account.</p>
           </details>
         </section>

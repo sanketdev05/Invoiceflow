@@ -120,6 +120,8 @@ button {
 }
 
 .sidebar {
+  display: flex;
+  flex-direction: column;
   background: var(--sidebar-bg);
   color: #fff;
   padding: 24px;
@@ -128,6 +130,13 @@ button {
   align-self: start;
   min-height: 100vh;
   min-height: 100dvh;
+}
+
+.sidebar-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
 }
 
 .sidebar h1 {
@@ -280,7 +289,8 @@ button {
 }
 
 .sidebar-profile {
-  margin-top: 24px;
+  margin-top: auto;
+  padding-bottom: 4px;
   padding-top: 16px;
   border-top: 1px solid rgba(255, 255, 255, 0.16);
 }
@@ -357,12 +367,13 @@ button {
 }
 
 .profile-menu.open {
-  max-height: 100px;
+  max-height: 140px;
   visibility: visible;
   opacity: 1;
   transform: translateY(0);
 }
 
+.profile-settings,
 .profile-logout {
   width: 100%;
   margin-top: 8px;
@@ -375,6 +386,11 @@ button {
   cursor: pointer;
 }
 
+.profile-settings {
+  display: block;
+}
+
+.profile-settings:hover,
 .profile-logout:hover {
   background: rgba(255, 255, 255, 0.14);
 }

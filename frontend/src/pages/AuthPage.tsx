@@ -1,11 +1,12 @@
 import { FormEvent, useState } from "react";
-import { Navigate } from "react-router-dom";
+import { Link, Navigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import AppFooter from "../components/AppFooter";
+import { api } from "../api/client";
 
 export default function AuthPage() {
   const { user, login, register } = useAuth();
-  const [mode, setMode] = useState<"login" | "register">("login");
+  const [mode, setMode] = useState<"login" | "register" | "reset">("login");
   const [name, setName] = useState("");
   const [workspaceName, setWorkspaceName] = useState("");
   const [email, setEmail] = useState("");
@@ -14,6 +15,7 @@ export default function AuthPage() {
   const [loading, setLoading] = useState(false);
   const [workspaceChoices, setWorkspaceChoices] = useState<{ id: string; name: string }[]>([]);
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState("");
+  const [resetSent, setResetSent] = useState(false);
 
   if (user) return <Navigate to="/" replace />;
 
@@ -28,6 +30,12 @@ export default function AuthPage() {
           setWorkspaceChoices(result.workspaces ?? []);
           setSelectedWorkspaceId(result.workspaces?.[0]?.id ?? "");
         }
+      } else if (mode === "reset") {
+        await api("/api/auth/password-reset/request", {
+          method: "POST",
+          body: JSON.stringify({ email })
+        });
+        setResetSent(true);
       } else {
         await register(name, email, password, workspaceName || undefined);
       }
@@ -42,11 +50,15 @@ export default function AuthPage() {
     <div className="auth-page">
       <div className="auth-wrap">
         <div className="card stack">
+          <Link className="auth-brand" to="/landing" aria-label="Return to InvoiceFlow landing page">
+            <span className="landing-brand-mark" aria-hidden="true">I</span>
+            <strong>InvoiceFlow</strong>
+          </Link>
           <div>
-            <h2 style={{ marginBottom: 4 }}>{mode === "login" ? "Sign in" : "Create account"}</h2>
-            <div className="muted">InvoiceFlow billing lifecycle MVP</div>
+            <h2 style={{ marginBottom: 4 }}>{mode === "login" ? "Sign in" : mode === "register" ? "Create account" : "Reset password"}</h2>
           </div>
           {error && <div className="notice error">{error}</div>}
+          {resetSent && <div className="notice" role="status">If that account exists, a password-reset email has been sent.</div>}
           <form className="stack" onSubmit={onSubmit}>
             {mode === "register" && (
               <>
@@ -74,6 +86,11 @@ export default function AuthPage() {
                   Use a different account
                 </button>
               </>
+            ) : mode === "reset" ? (
+              <>
+                <label className="field"><span>Email</span><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required /></label>
+                <button className="btn" disabled={loading}>{loading ? "Please wait..." : "Send reset link"}</button>
+              </>
             ) : (
               <>
                 <label className="field"><span>Email</span><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required /></label>
@@ -82,9 +99,19 @@ export default function AuthPage() {
               </>
             )}
           </form>
-          {!workspaceChoices.length && <button className="btn secondary" onClick={() => { setMode(mode === "login" ? "register" : "login"); setError(""); }}>
-            {mode === "login" ? "Need an account? Register" : "Already have an account? Sign in"}
-          </button>}
+          {!workspaceChoices.length && (
+            <div className="stack">
+              {mode === "login" && (
+                <button type="button" className="text-button" onClick={() => { setMode("reset"); setError(""); setResetSent(false); }}>Forgot password?</button>
+              )}
+              <button className="btn secondary" onClick={() => { setMode(mode === "login" ? "register" : "login"); setError(""); setResetSent(false); }}>
+                {mode === "login" ? "Need an account? Register" : "Already have an account? Sign in"}
+              </button>
+              {mode === "reset" && (
+                <button type="button" className="btn secondary" onClick={() => { setMode("login"); setError(""); setResetSent(false); }}>Back to sign in</button>
+              )}
+            </div>
+          )}
         </div>
       </div>
       <AppFooter />

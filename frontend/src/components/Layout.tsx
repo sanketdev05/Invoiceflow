@@ -115,6 +115,17 @@ export default function Layout() {
               <span className={`profile-chevron${profileOpen ? " open" : ""}`} aria-hidden="true">⌄</span>
             </button>
             <div id="profile-menu" className={`profile-menu${profileOpen ? " open" : ""}`} aria-hidden={!profileOpen}>
+              <NavLink
+                className="profile-settings"
+                to="/settings"
+                tabIndex={profileOpen ? 0 : -1}
+                onClick={() => {
+                  setProfileOpen(false);
+                  setMenuOpen(false);
+                }}
+              >
+                Settings
+              </NavLink>
               <button className="profile-logout" type="button" tabIndex={profileOpen ? 0 : -1} onClick={() => void onLogout()}>
                 Log out
               </button>

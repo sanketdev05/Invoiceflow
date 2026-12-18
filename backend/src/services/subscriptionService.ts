@@ -443,7 +443,7 @@ export async function cancelPastDueSubscription(
 export async function processNormalizedEvent(provider: BillingProvider, event: NormalizedBillingEvent) {
   try {
     return await prisma.$transaction(async (transaction) => {
-    await transaction.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`${provider}:${event.id}`}, 0))`;
+    await transaction.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`${provider}:${event.id}`}, 0))::text`;
 
     const existing = await transaction.webhookEvent.findUnique({
       where: { provider_externalId: { provider, externalId: event.id } }

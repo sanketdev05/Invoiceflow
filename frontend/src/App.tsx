@@ -11,6 +11,7 @@ import AnalyticsPage from "./pages/AnalyticsPage";
 import LandingPage from "./pages/LandingPage";
 import SettingsPage from "./pages/SettingsPage";
 import VerifyEmailPage from "./pages/VerifyEmailPage";
+import ResetPasswordPage from "./pages/ResetPasswordPage";
 
 function Protected({ children }: { children: ReactElement }) {
   const { user, loading } = useAuth();
@@ -25,6 +26,7 @@ export default function App() {
       <Route path="/auth" element={<AuthPage />} />
       <Route path="/landing" element={<LandingPage />} />
       <Route path="/verify-email" element={<VerifyEmailPage />} />
+      <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route path="/" element={<Protected><Layout /></Protected>}>
         <Route index element={<DashboardPage />} />
         <Route path="billing" element={<BillingPage />} />

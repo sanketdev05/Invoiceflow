@@ -111,7 +111,7 @@ export async function reserveInvoiceEmailAttempt(
   idempotencyKey: string
 ) {
   return prisma.$transaction(async (transaction) => {
-    await transaction.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${workspaceId}, 0))`;
+    await transaction.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${workspaceId}, 0))::text`;
 
     const existing = await transaction.invoiceEmailDeliveryAttempt.findUnique({
       where: { workspaceId_idempotencyKey: { workspaceId, idempotencyKey } }
@@ -169,7 +169,7 @@ export async function createInvoiceWithinEntitlementLimit(
   input: z.infer<typeof invoiceSchema>
 ) {
   return prisma.$transaction(async (transaction) => {
-    await transaction.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`${workspaceId}:invoice-limit`}, 0))`;
+    await transaction.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`${workspaceId}:invoice-limit`}, 0))::text`;
 
     const [entitlements, subscription] = await Promise.all([
       getWorkspaceEntitlements(workspaceId, transaction),

@@ -4,7 +4,7 @@ This document captures known gaps, constraints, and recommended next steps for I
 
 ## Current status
 
-### What is solid for MVP
+### What is production-ready today
 
 - Auth flow with httpOnly cookie JWT and per-session server-side revocation
 - Workspace-scoped basic data model

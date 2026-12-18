@@ -21,17 +21,25 @@ CREATE TABLE IF NOT EXISTS "EmailVerification" (
   CONSTRAINT "EmailVerification_pkey" PRIMARY KEY ("id")
 );
 
-CREATE UNIQUE INDEX "EmailVerification_tokenHash_key"
+CREATE UNIQUE INDEX IF NOT EXISTS "EmailVerification_tokenHash_key"
 ON "EmailVerification"("tokenHash");
-CREATE INDEX "EmailVerification_userId_expiresAt_idx"
+CREATE INDEX IF NOT EXISTS "EmailVerification_userId_expiresAt_idx"
 ON "EmailVerification"("userId", "expiresAt");
-CREATE INDEX "EmailVerification_clientId_expiresAt_idx"
+CREATE INDEX IF NOT EXISTS "EmailVerification_clientId_expiresAt_idx"
 ON "EmailVerification"("clientId", "expiresAt");
 
-ALTER TABLE "EmailVerification"
-ADD CONSTRAINT "EmailVerification_userId_fkey"
-FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+DO $$ BEGIN
+  ALTER TABLE "EmailVerification"
+  ADD CONSTRAINT "EmailVerification_userId_fkey"
+  FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION
+  WHEN duplicate_object THEN NULL;
+END $$;
 
-ALTER TABLE "EmailVerification"
-ADD CONSTRAINT "EmailVerification_clientId_fkey"
-FOREIGN KEY ("clientId") REFERENCES "Client"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+DO $$ BEGIN
+  ALTER TABLE "EmailVerification"
+  ADD CONSTRAINT "EmailVerification_clientId_fkey"
+  FOREIGN KEY ("clientId") REFERENCES "Client"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION
+  WHEN duplicate_object THEN NULL;
+END $$;

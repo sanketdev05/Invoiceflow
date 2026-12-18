@@ -4,7 +4,7 @@ This file is the quick-start guide for AI agents and developers working in this 
 
 ## Project summary
 
-**InvoiceFlow** is a SaaS billing-lifecycle MVP for freelancers/small businesses. It demonstrates auth, workspace-scoped data, plan-based entitlements, Stripe subscription billing, webhook idempotency, and a responsive React frontend.
+**InvoiceFlow** is a SaaS billing and invoicing platform for freelancers/small businesses. It demonstrates auth, workspace-scoped data, plan-based entitlements, Stripe subscription billing, webhook idempotency, and a responsive React frontend.
 
 - **Backend**: Node.js, Express 5, TypeScript 7, Prisma 7, PostgreSQL
 - **Frontend**: Vite 8, React 19, TypeScript 7, React Router 7
@@ -14,7 +14,7 @@ This file is the quick-start guide for AI agents and developers working in this 
 
 | Document                                                         | Purpose                                               |
 | ---------------------------------------------------------------- | ----------------------------------------------------- |
-| [README.md](README.md)                                           | Original quick setup and MVP scope                    |
+| [README.md](README.md)                                           | Original quick setup and product scope               |
 | [docs/PROJECT_OVERVIEW.md](docs/PROJECT_OVERVIEW.md)             | What the product does, setup, scripts, environment    |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)                     | Code structure, data model, API, flows                |
 | [docs/DECISIONS.md](docs/DECISIONS.md)                           | User decisions, AI decisions, engineering tradeoffs   |
@@ -79,7 +79,7 @@ npm run preview
 - **Prisma 7 runtime** requires a driver adapter; backend uses `@prisma/adapter-pg` in `backend/src/lib/prisma.ts` and `backend/prisma/seed.ts`.
 - **Backend TypeScript** uses `NodeNext` module resolution; relative imports in backend `.ts` source use `.js` extensions.
 - **Stripe is the only runtime billing provider**. Production requires live Stripe credentials and configured Price IDs; retain the `MOCK` enum only for historical billing records and audit history.
-- **This is an MVP**. Invoice PDFs and email delivery are implemented with PDFKit and Resend; configure `RESEND_API_KEY` and a verified `EMAIL_FROM` in `backend/.env`. Email notifications for subscription events, billing-period metering, and advanced reporting remain stubbed/minimal.
+- Invoice PDFs and email delivery are implemented with PDFKit and Resend; configure `RESEND_API_KEY` and a verified `EMAIL_FROM` in `backend/.env`. Email notifications for subscription events, billing-period metering, and advanced reporting remain simplified.
 - **Existing database migrations**: a populated schema without matching Prisma migration history is not automatically adopted; `prisma migrate deploy` reports P3005 and requires a deliberate baseline. Do not reset or baseline a valuable database without verifying its schema, migration history, and backup.
 - **Invoice workspace constraint**: the migration rolls back its DDL if existing invoices mismatch their clients' workspaces. Correct any offending data and explicitly resolve a recorded failed migration before retrying; do not modify an existing database without approval.
 - **Auth sessions**: JWTs must reference a persisted, unexpired, unrevoked `AuthSession`; logout revokes only that session. Registration and workspace provisioning must create the initial subscription in the same transaction as the workspace.

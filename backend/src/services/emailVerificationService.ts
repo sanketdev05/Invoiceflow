@@ -3,6 +3,7 @@ import { EmailVerificationPurpose, Prisma } from "@prisma/client";
 import { env } from "../config/env.js";
 import { prisma } from "../lib/prisma.js";
 import { sendEmail } from "./emailService.js";
+import { hashPassword } from "../utils/auth.js";
 
 const verificationLifetimeMs = 24 * 60 * 60 * 1000;
 
@@ -36,7 +37,10 @@ export async function createEmailVerification(input: {
     }
   });
 
-  const link = `${env.clientUrl}/verify-email?token=${encodeURIComponent(token)}`;
+  const verificationPath = input.purpose === EmailVerificationPurpose.PASSWORD_RESET
+    ? "/reset-password"
+    : "/verify-email";
+  const link = `${env.clientUrl}${verificationPath}?token=${encodeURIComponent(token)}`;
   await sendEmail({
     to: input.email,
     subject: input.purpose === EmailVerificationPurpose.CLIENT
@@ -92,4 +96,31 @@ export async function verifyEmailToken(token: string) {
     });
   }
   return { alreadyVerified: false, purpose: record.purpose };
+}
+
+export async function resetPasswordWithToken(token: string, newPassword: string) {
+  const record = await prisma.emailVerification.findUnique({
+    where: { tokenHash: tokenHash(token) }
+  });
+  if (!record) throw new Error("This password-reset link is invalid.");
+  if (record.purpose !== EmailVerificationPurpose.PASSWORD_RESET) throw new Error("This verification link cannot reset a password.");
+  if (record.verifiedAt) throw new Error("This password-reset link has already been used.");
+  if (record.expiresAt <= new Date()) throw new Error("This password-reset link has expired.");
+  if (!record.userId) throw new Error("This password-reset link is invalid.");
+
+  await prisma.$transaction(async (transaction) => {
+    const passwordHash = await hashPassword(newPassword);
+    await transaction.user.update({
+      where: { id: record.userId! },
+      data: { passwordHash }
+    });
+    await transaction.authSession.updateMany({
+      where: { userId: record.userId!, revokedAt: null },
+      data: { revokedAt: new Date() }
+    });
+    await transaction.emailVerification.update({
+      where: { id: record.id },
+      data: { verifiedAt: new Date() }
+    });
+  });
 }

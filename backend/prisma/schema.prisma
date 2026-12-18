@@ -48,6 +48,7 @@ enum EmailVerificationPurpose {
   ACCOUNT
   EMAIL_CHANGE
   CLIENT
+  PASSWORD_RESET
 }
 
 model User {

@@ -19,11 +19,12 @@ import { createRateLimit } from "../middleware/rateLimit.js";
 import { ensureWorkspaceSubscription } from "../services/subscriptionService.js";
 import { env } from "../config/env.js";
 import { EmailVerificationPurpose } from "@prisma/client";
-import { createEmailVerification, verifyEmailToken } from "../services/emailVerificationService.js";
+import { createEmailVerification, resetPasswordWithToken, verifyEmailToken } from "../services/emailVerificationService.js";
 
 const router = Router();
 const loginRateLimit = createRateLimit({ scope: "auth:login", limit: 10, windowMs: 15 * 60 * 1000 });
 const registrationRateLimit = createRateLimit({ scope: "auth:register", limit: 5, windowMs: 60 * 60 * 1000 });
+const passwordResetRequestRateLimit = createRateLimit({ scope: "auth:password-reset-request", limit: 5, windowMs: 60 * 60 * 1000 });
 const passwordSchema = z.string()
   .max(72)
   .refine((password) => Buffer.byteLength(password, "utf8") <= 72, "Password must not exceed 72 UTF-8 bytes.");
@@ -148,6 +149,30 @@ router.get("/email-verification/verify/:token", asyncHandler(async (req, res) =>
   const token = Array.isArray(req.params.token) ? req.params.token[0] : req.params.token;
   const result = await verifyEmailToken(token);
   res.json({ verified: true, alreadyVerified: result.alreadyVerified, purpose: result.purpose });
+}));
+
+router.post("/password-reset/request", passwordResetRequestRateLimit, asyncHandler(async (req, res) => {
+  const input = z.object({
+    email: z.string().trim().max(254).email().transform((email) => email.toLowerCase())
+  }).strict().parse(req.body);
+  const user = await prisma.user.findUnique({ where: { email: input.email } });
+  if (user) {
+    await createEmailVerification({
+      purpose: EmailVerificationPurpose.PASSWORD_RESET,
+      email: user.email,
+      userId: user.id
+    });
+  }
+  res.json({ sent: true });
+}));
+
+router.post("/password-reset/reset", asyncHandler(async (req, res) => {
+  const input = z.object({
+    token: z.string().min(20).max(512),
+    newPassword: z.string().min(8).max(72)
+  }).strict().parse(req.body);
+  await resetPasswordWithToken(input.token, input.newPassword);
+  res.json({ reset: true });
 }));
 
 router.post("/logout", asyncHandler(async (req, res) => {

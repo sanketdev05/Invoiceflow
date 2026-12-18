@@ -1,6 +1,6 @@
-# InvoiceFlow (MVP)
+# InvoiceFlow
 
-InvoiceFlow is a SaaS billing-lifecycle MVP for freelancers/small businesses. Billing uses Stripe-hosted subscription checkout, signed webhooks, billing-portal payment-method management, and server-side subscription entitlements.
+InvoiceFlow is a SaaS billing and invoicing platform for freelancers and small businesses. Billing uses Stripe-hosted subscription checkout, signed webhooks, billing-portal payment-method management, and server-side subscription entitlements.
 
 ## What’s included
 
@@ -120,10 +120,10 @@ Production startup requires all four Stripe settings and a live `sk_live_` key. 
 
 Invoice email delivery uses Resend. Set `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, and a verified `EMAIL_FROM` in `backend/.env`; see [backend/.env.example](backend/.env.example). Sending requires an explicit confirmation in the UI and attaches the generated invoice PDF. Each send requires a UUID `Idempotency-Key`; attempts and Resend message IDs are persisted. Uncertain attempts reuse the same key and are blocked after Resend's safe retry window. Subscription payment-failure emails remain stubbed.
 
-## Important MVP limitations
+## Current product limitations
 
 - Subscription email notifications and advanced reporting remain stubbed/minimal.
-- Invoice limit enforcement is a simple MVP rule (total invoice count check) and should be replaced with billing-period-aware metering.
+- Invoice limit enforcement uses Free-plan calendar-month counting and Stripe subscription periods for paid plans.
 - Stripe test-mode setup and webhook delivery are external prerequisites; no live Stripe transaction was performed by automated tests.
 - Production and staging startup require the Stripe secret, webhook signing secret, and both configured recurring Price IDs.
 - Login and registration use PostgreSQL-backed IP rate limits. Invoice email sending is limited to 20 new idempotency keys per workspace per rolling 24 hours; retries with the same key do not use another slot.

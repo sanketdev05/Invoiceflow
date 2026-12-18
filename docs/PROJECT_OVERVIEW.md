@@ -2,7 +2,7 @@
 
 ## What InvoiceFlow is
 
-InvoiceFlow is a **SaaS billing-lifecycle MVP** for freelancers and small businesses. The goal of this repository is to demonstrate a realistic end-to-end subscription lifecycle:
+InvoiceFlow is a **SaaS billing and invoicing platform** for freelancers and small businesses. The goal of this repository is to demonstrate a realistic end-to-end subscription lifecycle:
 
 - user registration/login
 - workspace-scoped data
@@ -13,7 +13,7 @@ InvoiceFlow is a **SaaS billing-lifecycle MVP** for freelancers and small busine
 - plan-based feature gating
 - basic client/invoice/analytics UI
 
-It is intentionally an MVP: some capabilities are implemented as stubs or simplified rules.
+Some capabilities remain intentionally simplified while the core billing and invoicing workflows are complete.
 
 ## Current stack
 
@@ -52,7 +52,7 @@ It is intentionally an MVP: some capabilities are implemented as stubs or simpli
 - **Subscription email notifications**: remain stubbed; invoice delivery uses Resend.
 - **Invoice delivery tracking**: attempts and Resend message IDs are persisted with idempotent retries; ambiguous attempts beyond the provider retry window need manual reconciliation. Bounce handling and delivery webhooks are not implemented.
 - **Stripe integration**: hosted subscription checkout, webhook verification/event reconciliation, customer cancellation, and optional payment-method portal; test/live Stripe account configuration is external.
-- **Invoice limit enforcement**: MVP total-invoice count check, not billing-period metering.
+- **Invoice limit enforcement**: Free plans use calendar-month counting; paid plans use synchronized Stripe billing periods.
 - **Stripe test/live account setup and webhook delivery** must be configured outside the application.
 - **Workspace sharing**: invitations, roles, and collaboration are not implemented; workspaces are owner-only.
 
