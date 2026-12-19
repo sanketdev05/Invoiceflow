@@ -38,12 +38,16 @@ async function reserveCheckoutAttempt(workspaceId: string, planId: string) {
     const reservation = await prisma.$transaction(async (transaction) => {
       const current = await transaction.subscription.findUnique({ where: { workspaceId } });
       if (!current) throw new Error("Workspace subscription was not created.");
+      const currentPlan = await transaction.plan.findUnique({ where: { id: current.planId } });
       if (
-        current.status === SubscriptionStatus.ACTIVE
-        || current.status === SubscriptionStatus.TRIALING
-        || current.status === SubscriptionStatus.PAST_DUE
+        currentPlan?.key !== "FREE"
+        && (
+          current.status === SubscriptionStatus.ACTIVE
+          || current.status === SubscriptionStatus.TRIALING
+          || current.status === SubscriptionStatus.PAST_DUE
+        )
       ) {
-        throw new BillingActionConflictError("Cancel your current subscription before starting another paid plan.");
+        throw new BillingActionConflictError("Use the plan-change option to switch paid plans.");
       }
       if (current.status === SubscriptionStatus.INCOMPLETE && current.planId !== planId) {
         throw new BillingActionConflictError("Finish or wait for the pending checkout before choosing another plan.");
