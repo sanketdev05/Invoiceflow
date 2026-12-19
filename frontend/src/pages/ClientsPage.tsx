@@ -23,6 +23,11 @@ export default function ClientsPage() {
   const [appliedSearch, setAppliedSearch] = useState("");
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [editingClient, setEditingClient] = useState<Client | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editEmail, setEditEmail] = useState("");
+  const [editCompany, setEditCompany] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
 
   const load = async (page = pagination.page, searchValue = appliedSearch) => {
     try {
@@ -58,6 +63,54 @@ export default function ClientsPage() {
     }
   };
 
+  const startEditing = (client: Client) => {
+    setEditingClient(client);
+    setEditName(client.name);
+    setEditEmail(client.email);
+    setEditCompany(client.company || "");
+    setError("");
+    setMessage("");
+  };
+
+  const cancelEditing = () => {
+    setEditingClient(null);
+    setEditName("");
+    setEditEmail("");
+    setEditCompany("");
+  };
+
+  const saveEdit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!editingClient) return;
+    setSavingEdit(true);
+    setError("");
+    setMessage("");
+    try {
+      const response = await api<{ client: Client; verificationEmailSent: boolean }>(
+        `/api/clients/${encodeURIComponent(editingClient.id)}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({
+            name: editName,
+            email: editEmail,
+            company: editCompany.trim() ? editCompany : null
+          })
+        }
+      );
+      cancelEditing();
+      setMessage(
+        response.verificationEmailSent
+          ? "Client updated. Verification email sent."
+          : "Client updated."
+      );
+      await load(pagination.page);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update client");
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
   return (
     <div className="grid grid-2 page-stack">
       <section className="card stack">
@@ -76,6 +129,18 @@ export default function ClientsPage() {
           <h3>Your clients</h3>
           <p className="muted">{pagination.totalItems} client{pagination.totalItems === 1 ? "" : "s"} in this workspace.</p>
         </div>
+        {editingClient && (
+          <form className="stack" onSubmit={saveEdit}>
+            <h4 style={{ margin: 0 }}>Edit {editingClient.name}</h4>
+            <label className="field"><span>Name</span><input value={editName} onChange={(event) => setEditName(event.target.value)} required /></label>
+            <label className="field"><span>Email</span><input type="email" value={editEmail} onChange={(event) => setEditEmail(event.target.value)} required /></label>
+            <label className="field"><span>Company</span><input value={editCompany} onChange={(event) => setEditCompany(event.target.value)} /></label>
+            <div className="row">
+              <button className="btn" disabled={savingEdit}>{savingEdit ? "Saving..." : "Save changes"}</button>
+              <button className="btn secondary" type="button" onClick={cancelEditing} disabled={savingEdit}>Cancel</button>
+            </div>
+          </form>
+        )}
         <div className="row">
           <label className="field">
             <span>Search clients</span>
@@ -85,13 +150,13 @@ export default function ClientsPage() {
           {appliedSearch && <button className="btn secondary" onClick={() => { setSearch(""); void load(1, ""); }}>Clear</button>}
         </div>
         <div className="table-wrap">
-          <table className="table"><thead><tr><th>Name</th><th>Email</th><th>Company</th><th>Status</th></tr></thead><tbody>
+          <table className="table"><thead><tr><th>Name</th><th>Email</th><th>Company</th><th>Status</th><th>Action</th></tr></thead><tbody>
             {clients.map((c) => <tr key={c.id}><td>{c.name}</td><td>{c.email}</td><td>{c.company || "-"}</td><td>
               {c.emailVerifiedAt
                 ? <span className="badge active">Verified</span>
                 : <button className="text-button" type="button" onClick={() => void resendClientVerification(c)}>Verify email</button>}
-            </td></tr>)}
-            {clients.length === 0 && <tr><td colSpan={4} className="muted">{appliedSearch ? "No clients match this search." : "Your clients will appear here after you add one."}</td></tr>}
+            </td><td><button className="text-button" type="button" onClick={() => startEditing(c)}>Edit</button></td></tr>)}
+            {clients.length === 0 && <tr><td colSpan={5} className="muted">{appliedSearch ? "No clients match this search." : "Your clients will appear here after you add one."}</td></tr>}
           </tbody></table>
         </div>
         <PaginationControls pagination={pagination} label="clients" onPageChange={(page) => void load(page)} />

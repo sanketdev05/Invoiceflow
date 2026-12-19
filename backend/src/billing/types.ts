@@ -111,3 +111,7 @@ export interface WebhookVerificationResult {
   type?: string;
   error?: string;
 }
+
+export class BillingUnavailableError extends Error {
+  readonly statusCode = 503;
+}

@@ -5,6 +5,7 @@ import { currencyCodeSchema } from "../src/utils/validation.js";
 import { errorHandler } from "../src/middleware/error.js";
 import { paginationQuerySchema } from "../src/utils/pagination.js";
 import { escapeCsv } from "../src/routes/analyticsRoutes.js";
+import { clientUpdateSchema } from "../src/routes/clientRoutes.js";
 
 test("shared error handler returns structured client errors for Zod failures", () => {
   const parsed = currencyCodeSchema.safeParse("ZZZ");
@@ -54,4 +55,21 @@ test("CSV export neutralizes spreadsheet formula prefixes", () => {
   assert.equal(escapeCsv("@SUM(1,2)"), "\"'@SUM(1,2)\"");
   assert.equal(escapeCsv("Normal Company"), "Normal Company");
   assert.equal(escapeCsv(12345), "12345");
+});
+
+test("client updates validate and normalize editable fields", () => {
+  assert.deepEqual(
+    clientUpdateSchema.parse({
+      name: "  Acme Updated  ",
+      email: "  Billing@Example.COM ",
+      company: null
+    }),
+    {
+      name: "Acme Updated",
+      email: "billing@example.com",
+      company: null
+    }
+  );
+  assert.throws(() => clientUpdateSchema.parse({}));
+  assert.throws(() => clientUpdateSchema.parse({ email: "not-an-email" }));
 });

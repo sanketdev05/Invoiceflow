@@ -172,6 +172,7 @@ PostgreSQL
 ### Clients
 - `GET /api/clients?page=1&pageSize=50&search=...` (returns `clients` and pagination metadata)
 - `POST /api/clients`
+- `PATCH /api/clients/:id` (workspace-scoped name, email, and company update)
 
 ### Invoices
 - `GET /api/invoices?page=1&pageSize=50` (returns `invoices`, workspace stats, and pagination metadata)
@@ -204,7 +205,7 @@ On SIGINT/SIGTERM, the process stops the grace-period timer, closes the HTTP ser
 - **AuthPage**: login/register.
 - **DashboardPage**: greeting and actions, first-run steps, business metrics, currency-scoped revenue chart, recent invoices, and compact plan usage.
 - **BillingPage**: plans, Stripe Checkout, payment-method management, immediate cancellation, notifications.
-- **ClientsPage**: create/search clients and navigate server-paginated results.
+- **ClientsPage**: create/search/edit clients and navigate server-paginated results.
 - **InvoicesPage**: create invoices with due dates, navigate paginated results, search the client selector, edit due dates on unpaid invoices, download PDFs, and send confirmed Gmail emails with PDF attachments.
 - **AnalyticsPage**: gated summary/export; Business-plan status counts are presented as a chart and table, not raw JSON.
 

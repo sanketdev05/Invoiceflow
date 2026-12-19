@@ -75,6 +75,7 @@ export default function BillingPage() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const [cancelConfirmationOpen, setCancelConfirmationOpen] = useState(false);
+  const [checkoutMessage, setCheckoutMessage] = useState("");
 
   const load = async () => {
     setLoading(true);
@@ -98,7 +99,18 @@ export default function BillingPage() {
     }
   };
 
-  useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.has("checkout")) {
+      setCheckoutMessage(params.get("checkout") === "success"
+        ? "Payment completed. Your plan will update after Stripe confirms the subscription."
+        : "Checkout was canceled. No plan change was made.");
+      params.delete("checkout");
+      const nextUrl = `${window.location.pathname}${params.toString() ? `?${params}` : ""}`;
+      window.history.replaceState({}, "", nextUrl);
+    }
+    void load();
+  }, []);
 
   const checkout = async (planKey: "PRO" | "BUSINESS") => {
     setBusy(planKey); setError("");
@@ -158,6 +170,7 @@ export default function BillingPage() {
           <span className={`badge ${String(sub?.status || "").toLowerCase()}`}>{sub?.status ?? "..."}</span>
         </div>
         {error && <div className="notice error">{error}</div>}
+        {checkoutMessage && <div className="notice" role="status">{checkoutMessage}</div>}
         <div className="notice">
           <strong>Current plan:</strong> {entitlements?.planKey ?? "..."} {sub?.gracePeriodEndsAt ? `| Grace period ends: ${new Date(sub.gracePeriodEndsAt).toLocaleString()}` : ""}
         </div>

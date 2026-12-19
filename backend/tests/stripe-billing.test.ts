@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import Stripe from "stripe";
 import { StripeBillingProvider } from "../src/billing/StripeBillingProvider.js";
+import { BillingUnavailableError } from "../src/billing/types.js";
 
 const signingSecret = `whsec_${"s".repeat(32)}`;
 const configuration = {
@@ -90,4 +91,28 @@ test("Stripe webhooks reject stale signatures and unconfigured Price IDs", async
     { "stripe-signature": signature(unknownPriceEvent) }
   );
   assert.equal(unknownPrice.valid, false);
+});
+
+test("Stripe checkout returns a billing configuration error before contacting Stripe", async () => {
+  const provider = new StripeBillingProvider({
+    stripeSecretKey: "",
+    stripeWebhookSecret: "",
+    stripePriceProId: "",
+    stripePriceBusinessId: ""
+  });
+
+  await assert.rejects(
+    provider.createCheckoutSession({
+      workspaceId: "workspace1",
+      email: "owner@example.com",
+      planKey: "PRO",
+      idempotencyKey: "checkout-test",
+      expectedPriceCents: 1500,
+      currency: "usd",
+      interval: "month",
+      successUrl: "http://localhost:5173/billing?checkout=success",
+      cancelUrl: "http://localhost:5173/billing?checkout=cancel"
+    }),
+    (error: unknown) => error instanceof BillingUnavailableError && error.statusCode === 503
+  );
 });

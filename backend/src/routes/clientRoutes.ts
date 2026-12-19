@@ -21,6 +21,14 @@ const clientSchema = z.object({
   company: z.string().trim().max(120).optional()
 }).strict();
 
+export const clientUpdateSchema = z.object({
+  name: z.string().trim().min(1).max(100).optional(),
+  email: z.string().trim().max(254).email().transform((email) => email.toLowerCase()).optional(),
+  company: z.string().trim().max(120).nullable().optional()
+}).strict().refine((input) => Object.keys(input).length > 0, {
+  message: "At least one client field is required."
+});
+
 router.get("/", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
   const { page, pageSize, search } = clientListQuerySchema.parse(req.query);
   const where = {
@@ -61,6 +69,40 @@ router.post("/", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
     verificationEmailSent = false;
   }
   res.status(201).json({ client, verificationEmailSent });
+}));
+
+router.patch("/:id", requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
+  const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  const input = clientUpdateSchema.parse(req.body);
+  const client = await prisma.client.findFirst({
+    where: { id, workspaceId: req.auth!.workspaceId }
+  });
+  if (!client) return res.status(404).json({ message: "Client not found" });
+
+  const emailChanged = input.email !== undefined && input.email !== client.email;
+  const updated = await prisma.client.update({
+    where: { id: client.id },
+    data: {
+      ...input,
+      ...(emailChanged ? { emailVerifiedAt: null } : {})
+    }
+  });
+
+  let verificationEmailSent = false;
+  if (emailChanged) {
+    try {
+      await createEmailVerification({
+        purpose: EmailVerificationPurpose.CLIENT,
+        email: updated.email,
+        clientId: updated.id
+      });
+      verificationEmailSent = true;
+    } catch {
+      verificationEmailSent = false;
+    }
+  }
+
+  res.json({ client: updated, verificationEmailSent });
 }));
 
 router.post("/:id/email-verification/request", requireAuth, clientVerificationRateLimit, asyncHandler(async (req: AuthedRequest, res) => {

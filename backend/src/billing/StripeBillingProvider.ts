@@ -7,7 +7,8 @@ import {
   CheckoutSessionLookup,
   CreateCheckoutInput,
   NormalizedBillingEvent,
-  WebhookVerificationResult
+  WebhookVerificationResult,
+  BillingUnavailableError
 } from "./types.js";
 
 type StripeConfiguration = Pick<
@@ -39,7 +40,7 @@ export class StripeBillingProvider implements BillingProvider {
 
   private getClient() {
     if (!this.configuration.stripeSecretKey) {
-      throw new Error("STRIPE_SECRET_KEY is required to use Stripe billing.");
+      throw new BillingUnavailableError("Stripe billing is not configured. Configure the Stripe secret and try again.");
     }
     if (!this.stripeClient) {
       this.stripeClient = new Stripe(this.configuration.stripeSecretKey, {
@@ -54,7 +55,7 @@ export class StripeBillingProvider implements BillingProvider {
     const priceId = planKey === "PRO"
       ? this.configuration.stripePriceProId
       : this.configuration.stripePriceBusinessId;
-    if (!priceId) throw new Error(`Stripe Price ID is not configured for the ${planKey} plan.`);
+    if (!priceId) throw new BillingUnavailableError(`Stripe billing is not configured for the ${planKey} plan.`);
     return priceId;
   }
 
@@ -75,7 +76,7 @@ export class StripeBillingProvider implements BillingProvider {
       || price.recurring?.interval !== input.interval
       || price.recurring.interval_count !== 1
     ) {
-      throw new Error(`Configured Stripe Price for ${input.planKey} does not match the active monthly plan catalog.`);
+      throw new BillingUnavailableError(`The configured Stripe Price for ${input.planKey} is not available for the monthly plan catalog.`);
     }
 
     let customerId = input.customerId;
