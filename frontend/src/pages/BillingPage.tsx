@@ -124,21 +124,6 @@ export default function BillingPage() {
     } finally { setBusy(""); }
   };
 
-  const changePlan = async (planKey: "PRO" | "BUSINESS") => {
-    setBusy(planKey); setError("");
-    try {
-      await api<{ changed: boolean; planKey: PlanKey }>("/api/billing/plan-change", {
-        method: "POST",
-        body: JSON.stringify({ planKey })
-      });
-      await load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Plan change failed");
-    } finally {
-      setBusy("");
-    }
-  };
-
   const billingAction = async (path: string, label: string) => {
     setBusy(label); setError("");
     try {
@@ -224,18 +209,16 @@ export default function BillingPage() {
               <button
                 className="btn"
                 disabled={!!busy || (!!pendingPlanKey && pendingPlanKey !== plan.key) || paidSubscription && plan.key === sub?.plan?.key}
-                onClick={() => paidSubscription
-                  ? void changePlan(plan.key === "PRO" ? "PRO" : "BUSINESS")
-                  : void checkout(plan.key === "PRO" ? "PRO" : "BUSINESS")}
+                onClick={() => void checkout(plan.key === "PRO" ? "PRO" : "BUSINESS")}
               >
                 {busy === plan.key
-                  ? paidSubscription ? "Changing plan..." : "Opening checkout..."
+                  ? "Opening checkout..."
                   : paidSubscription && plan.key === sub?.plan?.key
                     ? "Current plan"
-                    : paidSubscription
-                      ? `Switch to ${plan.name}`
-                      : pendingPlanKey === plan.key
-                        ? `Continue ${plan.name} checkout`
+                    : pendingPlanKey === plan.key
+                      ? `Continue ${plan.name} checkout`
+                      : paidSubscription
+                        ? `Switch to ${plan.name}`
                         : `Choose ${plan.name}`}
               </button>
             ) : (

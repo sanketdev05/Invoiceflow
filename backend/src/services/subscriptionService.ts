@@ -39,16 +39,6 @@ async function reserveCheckoutAttempt(workspaceId: string, planId: string) {
       const current = await transaction.subscription.findUnique({ where: { workspaceId } });
       if (!current) throw new Error("Workspace subscription was not created.");
       const currentPlan = await transaction.plan.findUnique({ where: { id: current.planId } });
-      if (
-        currentPlan?.key !== "FREE"
-        && (
-          current.status === SubscriptionStatus.ACTIVE
-          || current.status === SubscriptionStatus.TRIALING
-          || current.status === SubscriptionStatus.PAST_DUE
-        )
-      ) {
-        throw new BillingActionConflictError("Use the plan-change option to switch paid plans.");
-      }
       if (current.status === SubscriptionStatus.INCOMPLETE && current.planId !== planId) {
         throw new BillingActionConflictError("Finish or wait for the pending checkout before choosing another plan.");
       }
@@ -86,17 +76,27 @@ async function reserveCheckoutAttempt(workspaceId: string, planId: string) {
         data: {
           provider: BillingProvider.STRIPE,
           providerCheckoutId: null,
-          providerSubscriptionId: null,
+          providerSubscriptionId: currentPlan?.key !== "FREE"
+            ? current.providerSubscriptionId
+            : null,
           checkoutAttemptId: attemptId,
-          planId,
-          status: SubscriptionStatus.INCOMPLETE,
-          currentPeriodStart: null,
-          currentPeriodEnd: null,
-          gracePeriodEndsAt: null,
-          canceledAt: null,
-          cancelAtPeriodEnd: false,
-          lastPaymentError: null,
-          lastProviderEventAt: null
+          planId: currentPlan?.key !== "FREE"
+            ? current.planId
+            : planId,
+          status: currentPlan?.key !== "FREE"
+            ? current.status
+            : SubscriptionStatus.INCOMPLETE,
+          ...(currentPlan?.key === "FREE"
+            ? {
+                currentPeriodStart: null,
+                currentPeriodEnd: null,
+                gracePeriodEndsAt: null,
+                canceledAt: null,
+                cancelAtPeriodEnd: false,
+                lastPaymentError: null,
+                lastProviderEventAt: null
+              }
+            : {})
         }
       });
       if (!claimed.count) return null;
@@ -155,13 +155,17 @@ async function persistCheckoutResult(
       update: { provider: session.provider, providerCustomerId: session.customerId },
       create: { workspaceId, provider: session.provider, providerCustomerId: session.customerId }
     });
+    const paidPlanSwitch = ["ACTIVE", "TRIALING", "PAST_DUE"].includes(current.status)
+      && current.providerSubscriptionId !== null;
     await transaction.subscription.update({
       where: { workspaceId },
       data: {
         provider: session.provider,
         providerCheckoutId: session.checkoutId,
-        providerSubscriptionId: session.subscriptionId ?? current.providerSubscriptionId,
-        planId,
+        providerSubscriptionId: paidPlanSwitch
+          ? current.providerSubscriptionId
+          : session.subscriptionId ?? current.providerSubscriptionId,
+        planId: paidPlanSwitch ? current.planId : planId,
         checkoutAttemptId: attemptId
       }
     });
@@ -336,16 +340,14 @@ export function assertWebhookIdentity(
     && new Date(event.createdAt) <= subscription.lastProviderEventAt;
   const planMismatch = subscription.plan.key !== planKey
     && event.type !== "customer.subscription.deleted"
+    && event.type !== "checkout.session.completed"
     && !staleCancellationFollowUp;
   if (
     customer.provider !== provider
     || customer.providerCustomerId !== customerId
     || subscription.provider !== provider
-    || (event.type === "checkout.session.completed"
-      ? subscription.status !== SubscriptionStatus.CANCELED
-        && subscription.providerSubscriptionId !== null
-        && subscription.providerSubscriptionId !== subscriptionId
-      : subscription.providerSubscriptionId !== subscriptionId)
+    || (event.type !== "checkout.session.completed"
+      && subscription.providerSubscriptionId !== subscriptionId)
     || customer.workspaceId !== workspaceId
     || subscription.workspaceId !== workspaceId
     || planMismatch
@@ -537,6 +539,13 @@ export async function processNormalizedEvent(provider: BillingProvider, event: N
 
     const { duplicate } = await recordWebhookEvent(provider, event, transaction);
     if (duplicate) return { status: "duplicate" as const };
+    if (
+      event.type === "checkout.session.completed"
+      && current.providerSubscriptionId
+      && current.providerSubscriptionId !== subscriptionId
+    ) {
+      await getBillingProvider().cancelSubscription(current.providerSubscriptionId);
+    }
 
     const owner = await getWorkspaceOwner(workspaceId, transaction);
     const planKey = event.data.planKey;
