@@ -12,6 +12,7 @@ import {
   fetchGoogleAccount,
   gmailOAuthStateMatchesSession,
   gmailSendScope,
+  hasGmailConnectionScopes,
   GmailConnectionError,
   oauthStateHash
 } from "../services/gmailService.js";
@@ -111,7 +112,7 @@ router.get("/oauth/callback", requireAuth, asyncHandler(async (req: AuthedReques
   try {
     const tokens = await exchangeGoogleAuthorizationCode(code);
     const scopes = (tokens.scope ?? "").split(" ").filter(Boolean);
-    if (!scopes.includes(gmailSendScope) || !scopes.includes("openid") || !scopes.includes("email")) {
+    if (!hasGmailConnectionScopes(scopes)) {
       res.redirect(`${env.clientUrl}/settings?gmail=scope`);
       return;
     }

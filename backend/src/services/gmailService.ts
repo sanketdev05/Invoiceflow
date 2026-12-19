@@ -12,6 +12,15 @@ export const googleIdentityScopes = [
 ];
 export const gmailRequiredScopes = [gmailSendScope, ...googleIdentityScopes];
 
+export function hasGmailConnectionScopes(scopes: string[]) {
+  const hasIdentityScope = scopes.includes("openid")
+    && (
+      scopes.includes("email")
+      || scopes.includes("https://www.googleapis.com/auth/userinfo.email")
+    );
+  return scopes.includes(gmailSendScope) && hasIdentityScope;
+}
+
 export class GmailConnectionError extends Error {
   constructor(message: string, readonly revoked = false, readonly retryable = false) {
     super(message);

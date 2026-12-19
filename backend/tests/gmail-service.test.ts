@@ -10,6 +10,7 @@ import {
   gmailRequiredScopes,
   GmailConnectionError,
   gmailSendScope,
+  hasGmailConnectionScopes,
   oauthStateHash,
   validateMimeHeaderValue
 } from "../src/services/gmailService.js";
@@ -25,6 +26,18 @@ test("Gmail OAuth request contains send and identity scopes", () => {
   assert.equal(url.searchParams.get("state"), "test-state");
   assert.equal(url.searchParams.get("access_type"), "offline");
   env.googleClientId = originalClientId;
+});
+
+test("Gmail OAuth accepts Google's full identity email scope", () => {
+  assert.equal(hasGmailConnectionScopes([
+    "openid",
+    "https://www.googleapis.com/auth/userinfo.email",
+    gmailSendScope
+  ]), true);
+  assert.equal(hasGmailConnectionScopes([
+    "openid",
+    "https://www.googleapis.com/auth/userinfo.email"
+  ]), false);
 });
 
 test("MIME header values reject CR and LF injection", () => {
