@@ -194,6 +194,52 @@ export async function createCheckout(workspaceId: string, email: string, planKey
   return session;
 }
 
+export async function changeWorkspaceSubscriptionPlan(
+  workspaceId: string,
+  planKey: "PRO" | "BUSINESS"
+) {
+  const subscription = await prisma.subscription.findUnique({
+    where: { workspaceId },
+    include: { plan: true }
+  });
+  if (!subscription) throw new BillingActionConflictError("No subscription is available.");
+  if (subscription.plan.key === "FREE") {
+    throw new BillingActionConflictError("Use checkout to start a paid plan.");
+  }
+  if (subscription.plan.key === planKey) return { changed: false, planKey };
+  if (
+    subscription.provider !== BillingProvider.STRIPE
+    || !subscription.providerSubscriptionId
+  ) {
+    throw new BillingActionConflictError("There is no active Stripe subscription to change.");
+  }
+
+  await getBillingProvider().changeSubscriptionPlan(
+    subscription.providerSubscriptionId,
+    planKey,
+    workspaceId
+  );
+  const plan = await prisma.plan.findUnique({ where: { key: planKey } });
+  if (!plan) throw new Error("Plan not found");
+  await prisma.subscription.update({
+    where: { workspaceId },
+    data: {
+      planId: plan.id,
+      cancelAtPeriodEnd: false,
+      canceledAt: null
+    }
+  });
+  const owner = await getWorkspaceOwner(workspaceId);
+  await createNotification({
+    userId: owner.id,
+    type: NotificationType.GENERAL,
+    title: "Subscription plan updated",
+    message: `Your workspace plan changed to ${plan.name}.`,
+    metadata: { planKey, source: "customer_request" }
+  });
+  return { changed: true, planKey };
+}
+
 export async function createBillingPortalSession(workspaceId: string) {
   if (!env.stripeBillingPortalConfigurationId) {
     throw new BillingActionConflictError("Stripe Billing Portal is not configured.");
@@ -403,16 +449,20 @@ export async function cancelWorkspaceSubscription(workspaceId: string) {
     throw new BillingActionConflictError("There is no active Stripe subscription to cancel.");
   }
 
-  await getBillingProvider().cancelSubscription(subscription.providerSubscriptionId);
-  const canceledAt = new Date();
-  const changed = await downgradeToFree(
-    workspaceId,
-    subscription.providerSubscriptionId,
-    canceledAt,
-    "Your paid subscription was canceled. Your account has been moved to the Free plan.",
-    { source: "customer_request", subscriptionId: subscription.id }
-  );
-  return { canceled: changed };
+  await getBillingProvider().scheduleSubscriptionCancellation(subscription.providerSubscriptionId);
+  await prisma.subscription.update({
+    where: { workspaceId },
+    data: { cancelAtPeriodEnd: true }
+  });
+  const owner = await getWorkspaceOwner(workspaceId);
+  await createNotification({
+    userId: owner.id,
+    type: NotificationType.SUBSCRIPTION_CANCELED,
+    title: "Subscription cancellation scheduled",
+    message: `Your paid subscription will remain active until ${subscription.currentPeriodEnd ? new Date(subscription.currentPeriodEnd).toLocaleDateString() : "the end of the billing period"}. It will then move to the Free plan.`,
+    metadata: { source: "customer_request", subscriptionId: subscription.id }
+  });
+  return { canceled: true, cancelAtPeriodEnd: true };
 }
 
 export async function cancelPastDueSubscription(

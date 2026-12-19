@@ -173,6 +173,38 @@ export class StripeBillingProvider implements BillingProvider {
     }
   }
 
+  async scheduleSubscriptionCancellation(providerSubscriptionId: string): Promise<void> {
+    const stripe = this.getClient();
+    const subscription = await stripe.subscriptions.retrieve(providerSubscriptionId);
+    if (subscription.status === "canceled") return;
+    await stripe.subscriptions.update(providerSubscriptionId, {
+      cancel_at_period_end: true
+    });
+  }
+
+  async changeSubscriptionPlan(
+    providerSubscriptionId: string,
+    planKey: "PRO" | "BUSINESS",
+    workspaceId: string
+  ): Promise<void> {
+    const stripe = this.getClient();
+    const subscription = await stripe.subscriptions.retrieve(providerSubscriptionId);
+    if (subscription.items.data.length !== 1) {
+      throw new StripeWebhookPayloadError("Stripe subscription must contain exactly one plan item.");
+    }
+    const item = subscription.items.data[0];
+    if (!item) throw new StripeWebhookPayloadError("Stripe subscription has no plan item.");
+    const priceId = this.getPriceId(planKey);
+    await stripe.subscriptions.update(providerSubscriptionId, {
+      items: [{ id: item.id, price: priceId }],
+      proration_behavior: "none",
+      metadata: {
+        workspaceId,
+        planKey
+      }
+    });
+  }
+
   async createBillingPortalSession(customerId: string, returnUrl: string): Promise<string> {
     const stripe = this.getClient();
     const configurationId = this.configuration.stripeBillingPortalConfigurationId;

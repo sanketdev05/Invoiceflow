@@ -24,6 +24,7 @@ interface Subscription {
   plan: BillingPlan;
   gracePeriodEndsAt: string | null;
   providerSubscriptionId: string | null;
+  cancelAtPeriodEnd: boolean;
   currentPeriodStart: string | null;
   currentPeriodEnd: string | null;
 }
@@ -47,6 +48,7 @@ interface BillingPlansResponse {
 interface BillingSubscriptionResponse {
   subscription: Subscription | null;
   entitlements: Entitlements | null;
+  renewalReminder: string | null;
   billingPortalAvailable: boolean;
 }
 
@@ -67,6 +69,7 @@ export default function BillingPage() {
   const [sub, setSub] = useState<Subscription | null>(null);
   const [entitlements, setEntitlements] = useState<Entitlements | null>(null);
   const [billingPortalAvailable, setBillingPortalAvailable] = useState(false);
+  const [renewalReminder, setRenewalReminder] = useState<string | null>(null);
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -85,6 +88,7 @@ export default function BillingPage() {
       setPlans(p.plans || []);
       setSub(s.subscription);
       setEntitlements(s.entitlements);
+      setRenewalReminder(s.renewalReminder);
       setBillingPortalAvailable(Boolean(s.billingPortalAvailable));
       setNotifications(n.notifications || []);
     } catch (err) {
@@ -106,6 +110,21 @@ export default function BillingPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Checkout failed");
     } finally { setBusy(""); }
+  };
+
+  const changePlan = async (planKey: "PRO" | "BUSINESS") => {
+    setBusy(planKey); setError("");
+    try {
+      await api<{ changed: boolean; planKey: PlanKey }>("/api/billing/plan-change", {
+        method: "POST",
+        body: JSON.stringify({ planKey })
+      });
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Plan change failed");
+    } finally {
+      setBusy("");
+    }
   };
 
   const billingAction = async (path: string, label: string) => {
@@ -142,6 +161,12 @@ export default function BillingPage() {
         <div className="notice">
           <strong>Current plan:</strong> {entitlements?.planKey ?? "..."} {sub?.gracePeriodEndsAt ? `| Grace period ends: ${new Date(sub.gracePeriodEndsAt).toLocaleString()}` : ""}
         </div>
+        {renewalReminder && <div className="notice">{renewalReminder}</div>}
+        {sub?.cancelAtPeriodEnd && sub.currentPeriodEnd && (
+          <div className="notice warn">
+            Your paid plan will remain active until {new Date(sub.currentPeriodEnd).toLocaleDateString()}, then move to Free.
+          </div>
+        )}
         {(paidSubscription || sub?.providerSubscriptionId) && (
           <div className="row">
             {sub?.providerSubscriptionId && billingPortalAvailable && (
@@ -159,12 +184,12 @@ export default function BillingPage() {
                 disabled={!!busy}
                 onClick={() => setCancelConfirmationOpen(true)}
               >
-                {busy === "cancel" ? "Canceling..." : "Cancel subscription"}
+                {busy === "cancel" ? "Scheduling..." : "Cancel at period end"}
               </button>
             )}
           </div>
         )}
-        {paidSubscription && <div className="muted">Changing plans requires canceling the current subscription first.</div>}
+        {paidSubscription && <div className="muted">Paid plan changes do not require cancellation.</div>}
         {pendingPlanKey && <div className="muted">Checkout for {pendingPlanKey} is pending. Reopen that plan to continue.</div>}
       </div>
 
@@ -185,10 +210,20 @@ export default function BillingPage() {
             {plan.key !== "FREE" ? (
               <button
                 className="btn"
-                disabled={!!busy || paidSubscription || (!!pendingPlanKey && pendingPlanKey !== plan.key)}
-                onClick={() => void checkout(plan.key === "FREE" ? "PRO" : plan.key)}
+                disabled={!!busy || (!!pendingPlanKey && pendingPlanKey !== plan.key) || paidSubscription && plan.key === sub?.plan?.key}
+                onClick={() => paidSubscription
+                  ? void changePlan(plan.key === "PRO" ? "PRO" : "BUSINESS")
+                  : void checkout(plan.key === "PRO" ? "PRO" : "BUSINESS")}
               >
-                {busy === plan.key ? "Opening checkout..." : pendingPlanKey === plan.key ? `Continue ${plan.name} checkout` : paidSubscription && plan.key === sub?.plan?.key ? "Current plan" : `Choose ${plan.name}`}
+                {busy === plan.key
+                  ? paidSubscription ? "Changing plan..." : "Opening checkout..."
+                  : paidSubscription && plan.key === sub?.plan?.key
+                    ? "Current plan"
+                    : paidSubscription
+                      ? `Switch to ${plan.name}`
+                      : pendingPlanKey === plan.key
+                        ? `Continue ${plan.name} checkout`
+                        : `Choose ${plan.name}`}
               </button>
             ) : (
               <button className="btn secondary" disabled>Free plan</button>
@@ -205,9 +240,9 @@ export default function BillingPage() {
       </div>
       <ConfirmationDialog
         open={cancelConfirmationOpen}
-        title="Cancel subscription?"
-        description="Cancel this subscription immediately and move the workspace to the Free plan?"
-        confirmLabel="Cancel subscription"
+        title="Cancel at period end?"
+        description="Keep your paid plan active until the billing period ends, then move the workspace to Free?"
+        confirmLabel="Cancel at period end"
         destructive
         busy={busy === "cancel"}
         onCancel={() => setCancelConfirmationOpen(false)}
