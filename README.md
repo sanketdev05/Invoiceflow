@@ -120,6 +120,8 @@ Production startup requires all four Stripe settings and a live `sk_live_` key. 
 
 Invoice email delivery uses each workspace owner's connected Gmail account. Configure Google OAuth credentials and `GMAIL_TOKEN_ENCRYPTION_KEY` in `backend/.env`; see [backend/.env.example](backend/.env.example). Open **Settings** and choose **Connect Gmail** to request Gmail send plus Google identity scopes. Sending requires explicit confirmation and attaches the generated invoice PDF. Each send requires a UUID `Idempotency-Key`; attempts and Gmail message IDs are persisted. Uncertain attempts require reconciliation and are never retried automatically. Subscription payment-failure emails remain stubbed unless a transactional email provider is configured.
 
+Password-reset and account-verification emails use SMTP when `SMTP_HOST` is configured. Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, and `SMTP_FROM` in `backend/.env`. If SMTP is not configured, development/test email delivery remains a redacted console stub.
+
 ## Current product limitations
 
 - Subscription email notifications and advanced reporting remain stubbed/minimal.

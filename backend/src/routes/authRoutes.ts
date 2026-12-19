@@ -20,7 +20,12 @@ import { createRateLimit } from "../middleware/rateLimit.js";
 import { ensureWorkspaceSubscription } from "../services/subscriptionService.js";
 import { env } from "../config/env.js";
 import { EmailVerificationPurpose } from "@prisma/client";
-import { createEmailVerification, resetPasswordWithToken, verifyEmailToken } from "../services/emailVerificationService.js";
+import {
+  createEmailVerification,
+  resetPasswordWithToken,
+  verifyEmailToken,
+  verifyPasswordResetOtp
+} from "../services/emailVerificationService.js";
 
 const router = Router();
 const loginRateLimit = createRateLimit({ scope: "auth:login", limit: 10, windowMs: 15 * 60 * 1000 });
@@ -176,15 +181,25 @@ router.post("/password-reset/request", passwordResetRequestRateLimit, asyncHandl
   res.json({ sent: true });
 }));
 
+router.post("/password-reset/verify", asyncHandler(async (req, res) => {
+  const input = z.object({
+    otp: z.string().regex(/^\d{6}$/, "OTP must contain 6 digits")
+  }).strict().parse(req.body);
+  await verifyPasswordResetOtp(input.otp);
+  res.json({ verified: true });
+}));
+
 router.post("/password-reset/reset", asyncHandler(async (req, res) => {
   const input = z.object({
-    token: z.string().min(20).max(512),
+    otp: z.string().regex(/^\d{6}$/, "OTP must contain 6 digits").optional(),
+    token: z.string().min(20).max(512).optional(),
     newPassword: z.string().min(8).max(72).refine(
       (password) => passwordBytes(password) <= 72,
       "Password must not exceed 72 UTF-8 bytes."
     )
-  }).strict().parse(req.body);
-  await resetPasswordWithToken(input.token, input.newPassword);
+  }).strict().refine((value) => Boolean(value.otp || value.token), "An OTP or reset token is required.")
+    .parse(req.body);
+  await resetPasswordWithToken(input.otp ?? input.token!, input.newPassword);
   res.json({ reset: true });
 }));
 

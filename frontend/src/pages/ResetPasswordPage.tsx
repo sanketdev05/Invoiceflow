@@ -1,11 +1,14 @@
 import { FormEvent, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
 import AppFooter from "../components/AppFooter";
 
 export default function ResetPasswordPage() {
   const [params] = useSearchParams();
+  const navigate = useNavigate();
   const token = params.get("token") ?? "";
+  const otpParam = params.get("otp") ?? "";
+  const [otp, setOtp] = useState(otpParam);
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState("");
@@ -24,11 +27,29 @@ export default function ResetPasswordPage() {
     try {
       await api("/api/auth/password-reset/reset", {
         method: "POST",
-        body: JSON.stringify({ token, newPassword: password })
+        body: JSON.stringify(token ? { token, newPassword: password } : { otp, newPassword: password })
       });
       setMessage("Password reset successfully. You can now sign in.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Password reset failed.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const verifyOtp = async (event: FormEvent) => {
+    event.preventDefault();
+    setError("");
+    setMessage("");
+    setBusy(true);
+    try {
+      await api("/api/auth/password-reset/verify", {
+        method: "POST",
+        body: JSON.stringify({ otp })
+      });
+      navigate(`/reset-password?otp=${encodeURIComponent(otp)}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "OTP verification failed.");
     } finally {
       setBusy(false);
     }
@@ -42,9 +63,15 @@ export default function ResetPasswordPage() {
             <span className="landing-brand-mark" aria-hidden="true">I</span>
             <strong>InvoiceFlow</strong>
           </Link>
-          <h2>Set a new password</h2>
-          {!token ? (
-            <div className="notice error">The password-reset link is missing or invalid.</div>
+          <h2>{otpParam || token ? "Set a new password" : "Enter password-reset OTP"}</h2>
+          {!otpParam && !token ? (
+            <>
+              {error && <div className="notice error" role="alert">{error}</div>}
+              <form className="stack" onSubmit={verifyOtp}>
+                <label className="field"><span>6-digit OTP</span><input type="text" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} value={otp} onChange={(event) => setOtp(event.target.value.replace(/\D/g, "").slice(0, 6))} required /></label>
+                <button className="btn" disabled={busy || otp.length !== 6}>{busy ? "Verifying..." : "Verify OTP"}</button>
+              </form>
+            </>
           ) : (
             <>
               {error && <div className="notice error" role="alert">{error}</div>}

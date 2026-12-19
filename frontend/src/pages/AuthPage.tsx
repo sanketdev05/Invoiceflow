@@ -1,11 +1,12 @@
 import { FormEvent, useState } from "react";
-import { Link, Navigate } from "react-router-dom";
+import { Link, Navigate, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import AppFooter from "../components/AppFooter";
 import { api } from "../api/client";
 
 export default function AuthPage() {
   const { user, login, register } = useAuth();
+  const navigate = useNavigate();
   const [mode, setMode] = useState<"login" | "register" | "reset">("login");
   const [name, setName] = useState("");
   const [workspaceName, setWorkspaceName] = useState("");
@@ -36,6 +37,7 @@ export default function AuthPage() {
           body: JSON.stringify({ email })
         });
         setResetSent(true);
+        navigate("/reset-password");
       } else {
         await register(name, email, password, workspaceName || undefined);
       }
@@ -58,7 +60,7 @@ export default function AuthPage() {
             <h2 style={{ marginBottom: 4 }}>{mode === "login" ? "Sign in" : mode === "register" ? "Create account" : "Reset password"}</h2>
           </div>
           {error && <div className="notice error">{error}</div>}
-          {resetSent && <div className="notice" role="status">If that account exists, a password-reset email has been sent.</div>}
+          {resetSent && <div className="notice" role="status">If that account exists, a 6-digit password-reset OTP has been sent.</div>}
           <form className="stack" onSubmit={onSubmit}>
             {mode === "register" && (
               <>
@@ -89,7 +91,7 @@ export default function AuthPage() {
             ) : mode === "reset" ? (
               <>
                 <label className="field"><span>Email</span><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required /></label>
-                <button className="btn" disabled={loading}>{loading ? "Please wait..." : "Send reset link"}</button>
+                <button className="btn" disabled={loading}>{loading ? "Please wait..." : "Send reset OTP"}</button>
               </>
             ) : (
               <>

@@ -137,6 +137,19 @@ export function loadEnv(source: NodeJS.ProcessEnv) {
     }
   }
 
+  const smtpHost = source.SMTP_HOST?.trim() ?? "";
+  const smtpPort = Number(source.SMTP_PORT ?? 587);
+  if (!Number.isInteger(smtpPort) || smtpPort < 1 || smtpPort > 65535) {
+    throw new Error("SMTP_PORT must be an integer between 1 and 65535.");
+  }
+  const smtpSecure = (source.SMTP_SECURE ?? "false").trim().toLowerCase();
+  if (!["true", "false"].includes(smtpSecure)) {
+    throw new Error("SMTP_SECURE must be true or false.");
+  }
+  const smtpUser = source.SMTP_USER?.trim() ?? "";
+  const smtpPass = source.SMTP_PASS ?? "";
+  const smtpFrom = source.SMTP_FROM?.trim() ?? "";
+
   const port = Number(source.PORT ?? 4000);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error("PORT must be an integer between 1 and 65535.");
@@ -168,7 +181,13 @@ export function loadEnv(source: NodeJS.ProcessEnv) {
     googleClientId,
     googleClientSecret,
     googleOAuthRedirectUrl,
-    gmailTokenEncryptionKey
+    gmailTokenEncryptionKey,
+    smtpHost,
+    smtpPort,
+    smtpSecure: smtpSecure === "true",
+    smtpUser,
+    smtpPass,
+    smtpFrom
   };
 }
 

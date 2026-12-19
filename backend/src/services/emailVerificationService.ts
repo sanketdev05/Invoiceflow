@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomInt } from "node:crypto";
 import { EmailVerificationPurpose, Prisma } from "@prisma/client";
 import { env } from "../config/env.js";
 import { prisma } from "../lib/prisma.js";
@@ -6,6 +6,7 @@ import { sendEmail } from "./emailService.js";
 import { hashPassword } from "../utils/auth.js";
 
 const verificationLifetimeMs = 24 * 60 * 60 * 1000;
+const passwordResetLifetimeMs = 10 * 60 * 1000;
 
 export class RecoveryTokenError extends Error {
   readonly statusCode = 400;
@@ -21,7 +22,10 @@ export async function createEmailVerification(input: {
   userId?: string;
   clientId?: string;
 }, database: Pick<Prisma.TransactionClient, "emailVerification"> = prisma) {
-  const token = randomBytes(32).toString("base64url");
+  const passwordReset = input.purpose === EmailVerificationPurpose.PASSWORD_RESET;
+  const token = passwordReset
+    ? String(randomInt(100000, 1000000))
+    : randomBytes(32).toString("base64url");
   await database.emailVerification.deleteMany({
     where: {
       ...(input.userId ? { userId: input.userId } : {}),
@@ -35,15 +39,22 @@ export async function createEmailVerification(input: {
       purpose: input.purpose,
       email: input.email,
       tokenHash: tokenHash(token),
-      expiresAt: new Date(Date.now() + verificationLifetimeMs),
+      expiresAt: new Date(Date.now() + (passwordReset ? passwordResetLifetimeMs : verificationLifetimeMs)),
       userId: input.userId,
       clientId: input.clientId
     }
   });
 
-  const verificationPath = input.purpose === EmailVerificationPurpose.PASSWORD_RESET
-    ? "/reset-password"
-    : "/verify-email";
+  if (passwordReset) {
+    await sendEmail({
+      to: input.email,
+      subject: "Your InvoiceFlow password-reset OTP",
+      text: `Your InvoiceFlow password-reset OTP is ${token}.\n\nIt expires in 10 minutes and can only be used once.`
+    });
+    return token;
+  }
+
+  const verificationPath = "/verify-email";
   const link = `${env.clientUrl}${verificationPath}?token=${encodeURIComponent(token)}`;
   await sendEmail({
     to: input.email,
@@ -53,6 +64,18 @@ export async function createEmailVerification(input: {
     text: `Verify this email address with InvoiceFlow:\n\n${link}\n\nThis link expires in 24 hours.`,
   });
   return token;
+}
+
+export async function verifyPasswordResetOtp(otp: string) {
+  const record = await prisma.emailVerification.findUnique({
+    where: { tokenHash: tokenHash(otp) }
+  });
+  if (!record) throw new RecoveryTokenError("This password-reset OTP is invalid.");
+  if (record.purpose !== EmailVerificationPurpose.PASSWORD_RESET) throw new RecoveryTokenError("This verification code cannot reset a password.");
+  if (record.verifiedAt) throw new RecoveryTokenError("This password-reset OTP has already been used.");
+  if (record.expiresAt <= new Date()) throw new RecoveryTokenError("This password-reset OTP has expired.");
+  if (!record.userId) throw new RecoveryTokenError("This password-reset OTP is invalid.");
+  return { verified: true };
 }
 
 export async function verifyEmailToken(token: string) {
