@@ -1,6 +1,6 @@
 # InvoiceFlow
 
-InvoiceFlow is a full-stack SaaS invoicing demo for freelancers and small businesses. It includes workspace-scoped authentication, Stripe subscriptions, plan entitlements, clients, invoices, analytics, PDF export, Gmail delivery, and account recovery.
+InvoiceFlow is a full-stack SaaS invoicing webapplication for freelancers and small businesses. It includes workspace-scoped authentication, Stripe subscriptions, plan entitlements, clients, invoices, analytics, PDF export, Gmail delivery, and account recovery.
 
 ## Technology
 
@@ -25,7 +25,7 @@ InvoiceFlow is a full-stack SaaS invoicing demo for freelancers and small busine
 - Node.js 20.19+, 22.12+, or 24+
 - npm
 - PostgreSQL
-- Stripe test credentials for billing flows
+- Stripe credentials for billing flows
 - Google OAuth and Gmail credentials only for invoice email delivery
 
 ## Quick start
