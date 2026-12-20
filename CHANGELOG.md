@@ -1,11 +1,8 @@
 # Changelog
 
-All notable changes to this repository are documented in this file.
-
 ## Unreleased
 
-- Added repository license, contribution, security, and changelog metadata.
-- Replaced native invoice and subscription confirmation dialogs with an accessible in-app dialog.
-- Added concise operational runbooks for migrations, billing incidents, database recovery, email reconciliation, and secret rotation.
-- Documented the retained historical `MOCK` billing enum status.
-- Improved API response parsing for non-JSON and error responses.
+- Added paid-plan switching through Stripe Checkout and reconciled replacement subscriptions through signed webhooks.
+- Added client editing with workspace-scoped validation.
+- Added period-end Stripe cancellation.
+- Consolidated setup, architecture, and operational documentation.
